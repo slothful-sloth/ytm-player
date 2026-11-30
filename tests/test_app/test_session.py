@@ -51,6 +51,30 @@ def _fresh_session_host():
     return h
 
 
+class TestSidebarStateMigration:
+    """Before the Library browser, "library" meant the playlist view."""
+
+    async def _restore(self, tmp_path, monkeypatch, state: dict) -> object:
+        h = _fresh_session_host()
+        target = tmp_path / "session.json"
+        target.write_text(json.dumps({"schema_version": 1, **state}), encoding="utf-8")
+        monkeypatch.setattr("ytm_player.config.paths.SESSION_STATE_FILE", target, raising=False)
+        await h._restore_session_state()
+        return h
+
+    async def test_old_key_moves_library_to_playlist(self, tmp_path, monkeypatch):
+        h = await self._restore(
+            tmp_path, monkeypatch, {"sidebar_per_page": {"library": False, "queue": True}}
+        )
+        assert h._sidebar_per_page == {"playlist": False, "queue": True}
+
+    async def test_new_key_is_taken_as_saved(self, tmp_path, monkeypatch):
+        h = await self._restore(
+            tmp_path, monkeypatch, {"page_sidebars": {"library": True, "playlist": False}}
+        )
+        assert h._sidebar_per_page == {"library": True, "playlist": False}
+
+
 class TestRestoreSessionResilience:
     async def test_missing_file_uses_defaults(self, tmp_path, monkeypatch):
         h = _fresh_session_host()

@@ -258,3 +258,49 @@ class ActionsPopup(BasePopup[str | None]):
             item = list_view.highlighted_child
             if isinstance(item, _ActionItem):
                 self.dismiss(item.action_id)
+
+
+def open_entity_actions(host: Any, item: dict[str, Any], item_type: str, *, source: str) -> None:
+    """Open the actions menu for an album or artist row and carry out the choice.
+
+    Shared by the list panels on the Search and Library pages. *host* is the
+    app; *source* is passed to ``ActionsPopup`` (it hides actions the page
+    can't support).
+    """
+    from ytm_player.utils.formatting import copy_to_clipboard
+
+    def _handle_action(action_id: str | None) -> None:
+        if action_id is None:
+            return
+
+        if action_id in ("play_all", "shuffle_play"):
+            host.run_worker(host._play_entity_and_navigate(action_id, item, item_type))
+            return
+
+        if action_id == "toggle_subscribe":
+            browse_id = item.get("browseId") or item.get("artist_id") or ""
+            if not browse_id:
+                host.notify("No ID available for this item.", severity="warning", timeout=2)
+            else:
+                host.run_worker(host._toggle_artist_subscribe_simple(browse_id))
+            return
+
+        if action_id == "copy_link":
+            browse_id = (
+                item.get("browseId")
+                or item.get("album_id")
+                or item.get("playlistId")
+                or item.get("artist_id")
+                or ""
+            )
+            if browse_id:
+                link = f"https://music.youtube.com/browse/{browse_id}"
+                if copy_to_clipboard(link):
+                    host.notify("Link copied", timeout=2)
+                else:
+                    host.notify(link, timeout=5, markup=False)
+            return
+
+        host.run_worker(host._dispatch_entity_action(action_id, item, item_type))
+
+    host.push_screen(ActionsPopup(item, item_type=item_type, source=source), _handle_action)

@@ -40,7 +40,7 @@ class FakePlaylistSidebar:
 class FakeSidebarHost(SidebarMixin):
     def __init__(self) -> None:
         self.ytmusic = FakeYTMusic()
-        self._current_page = "library"
+        self._current_page = "playlist"
         self._current_page_kwargs = {"playlist_id": "VLPL123"}
         self.panel = FakeLibraryPanel()
         self.notifications: list[str] = []
@@ -80,7 +80,7 @@ async def test_delete_current_playlist_navigates_when_active_id_has_vl_prefix():
     await host._delete_sidebar_playlist({"playlistId": "PL123", "title": "Roadtrip"})
 
     assert host.panel.removed_ids == ["PL123"]
-    assert host.navigation_calls == [("library", {"playlist_id": None})]
+    assert host.navigation_calls == [("playlist", {"playlist_id": None})]
 
 
 async def test_delete_purges_nav_state_with_all_id_forms():
@@ -145,7 +145,7 @@ async def test_delete_navigates_away_from_open_playlist_context_page():
 
     await host._delete_sidebar_playlist({"playlistId": "PL123", "title": "Roadtrip"})
 
-    assert host.navigation_calls == [("library", {"playlist_id": None})]
+    assert host.navigation_calls == [("playlist", {"playlist_id": None})]
 
 
 async def test_delete_ignores_unrelated_context_page():

@@ -45,6 +45,7 @@ from ytm_player.services.discord_rpc import DiscordRPC
 from ytm_player.services.download import DownloadService
 from ytm_player.services.history import HistoryManager
 from ytm_player.services.lastfm import LastFMService
+from ytm_player.services.library_cache import LibraryCache
 from ytm_player.services.mediakeys import MediaKeysService
 from ytm_player.services.mpris import DBUS_AVAILABLE, MPRISService
 from ytm_player.services.player import Player, PlayerEvent
@@ -231,9 +232,10 @@ class YTMPlayerApp(
         self.downloader: DownloadService = DownloadService()
 
         # Per-collection shuffle memory (Spotify-style).
-        from ytm_player.config.paths import SHUFFLE_PREFS_FILE
+        from ytm_player.config.paths import LIBRARY_CACHE_FILE, SHUFFLE_PREFS_FILE
 
         self.shuffle_prefs: ShufflePreferences = ShufflePreferences(SHUFFLE_PREFS_FILE)
+        self.library_cache: LibraryCache = LibraryCache(LIBRARY_CACHE_FILE)
 
         # Key input state for multi-key sequences and count prefixes.
         self._key_buffer: list[str] = []

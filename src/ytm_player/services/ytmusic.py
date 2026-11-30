@@ -414,13 +414,39 @@ class YTMusicService:
             logger.exception("get_library_playlists failed")
             return []
 
-    async def get_library_albums(self, limit: int = 25) -> list[dict[str, Any]]:
-        """Return the user's saved albums."""
+    async def get_library_albums(self, limit: int | None = 25) -> list[dict[str, Any]]:
+        """Return the user's saved albums. ``limit=None`` fetches all of them."""
         try:
             return await self._call(self.client.get_library_albums, limit=limit)
         except Exception:
             logger.exception("get_library_albums failed")
             return []
+
+    async def get_all_library_albums(self) -> list[dict[str, Any]] | None:
+        """Return every saved album, or ``None`` when the fetch fails.
+
+        Unlike ``get_library_albums``, a failure is told apart from an empty
+        library, so a cached copy is not replaced by an empty list.
+        """
+        try:
+            result = await self._call(self.client.get_library_albums, limit=None)
+            return result if isinstance(result, list) else None
+        except Exception:
+            logger.exception("get_all_library_albums failed")
+            return None
+
+    async def get_library_song_artists(self) -> list[dict[str, Any]] | None:
+        """Return every artist of the songs in the user's library.
+
+        This is ytmusicapi's ``get_library_artists``; the subscribed artists
+        are ``get_library_artists`` below. Returns ``None`` on failure.
+        """
+        try:
+            result = await self._call(self.client.get_library_artists, limit=None)
+            return result if isinstance(result, list) else None
+        except Exception:
+            logger.exception("get_library_song_artists failed")
+            return None
 
     async def get_library_artists(self, limit: int | None = 25) -> list[dict[str, Any]] | None:
         """Return the user's subscribed/followed artists.

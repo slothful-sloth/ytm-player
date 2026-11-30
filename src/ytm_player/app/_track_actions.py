@@ -357,7 +357,7 @@ class TrackActionsMixin(YTMHostBase):
         )
         # Detect whether we're viewing a playlist so "Remove from Playlist"
         # can be offered.
-        in_playlist = self._current_page == "library" and bool(
+        in_playlist = self._current_page == "playlist" and bool(
             self._current_page_kwargs.get("playlist_id")
         )
         self.push_screen(
@@ -504,7 +504,7 @@ class TrackActionsMixin(YTMHostBase):
             return
 
         from ytm_player.services.ytmusic import mutation_failure_suffix
-        from ytm_player.ui.pages.library import LibraryPage
+        from ytm_player.ui.pages.playlist import PlaylistPage
         from ytm_player.ui.sidebars.playlist_sidebar import LibraryPanel, PlaylistSidebar
         from ytm_player.utils.formatting import strip_vl_prefix
 
@@ -521,7 +521,7 @@ class TrackActionsMixin(YTMHostBase):
 
         # Remove from the visible TrackTable and update counts.
         try:
-            library = self.query_one(LibraryPage)
+            library = self.query_one(PlaylistPage)
             table = library.query_one("#library-tracks", TrackTable)
             removed = table.remove_track(video_id, set_video_id=set_video_id)
             if removed:

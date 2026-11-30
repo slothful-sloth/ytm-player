@@ -1,479 +1,613 @@
-"""Library page — content-only track view (sidebar moved to PlaylistSidebar)."""
+"""Library page: browse saved artists and albums in two side-by-side panels.
+
+A menu at the top switches between the Library's sections. Artists and
+Albums are built here; Playlists, Liked Songs and Recent open their own
+pages for now, and Subs is not built yet.
+
+Artists tab, level 1:  Artists | Albums for the highlighted artist
+Artists tab, level 2:  Albums for that artist | Songs of the opened album
+Albums tab:            Saved albums | Songs of the highlighted album
+
+Opening an album from level 1 is a navigation step, so Back returns to
+level 1 with its lists, sort orders and cursors as they were. Moving the
+cursor loads the next panel once it has rested for ``REST_DELAY`` seconds;
+Enter or a click loads it at once.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.events import Click
-from textual.reactive import reactive
+from textual.timer import Timer
 from textual.widget import Widget
-from textual.widgets import Input, Label, Static
+from textual.widgets import DataTable, Label, Static
 
 from ytm_player.config.keymap import Action
-from ytm_player.ui.track_filter import TRACK_FILTER_CSS, TrackFilterHost
+from ytm_player.services.library_cache import artist_id
+from ytm_player.ui.pages.context import artist_releases, expand_artist_discography
+from ytm_player.ui.widgets.entity_panel import EntityPanel, EntityTable
 from ytm_player.ui.widgets.track_table import TrackTable
-from ytm_player.utils.formatting import build_playlist_subtitle, normalize_tracks
+from ytm_player.utils.bidi import isolate_bidi
+from ytm_player.utils.formatting import normalize_tracks
 
 if TYPE_CHECKING:
     from ytm_player.app._base import YTMHostBase
 
 logger = logging.getLogger(__name__)
 
+ARTISTS = "lib-artists"
+RELEASES = "lib-releases"
+ALBUMS = "lib-albums"
+SONGS = "lib-songs-panel"
 
-class LibraryPage(TrackFilterHost, Widget):
-    """Library content area — displays tracks for the selected playlist.
+# Panel id -> the item type ActionsPopup and the entity actions expect.
+_PANEL_ITEM_TYPES: dict[str, str] = {ARTISTS: "artist", RELEASES: "album", ALBUMS: "album"}
 
-    The playlist sidebar has been extracted to PlaylistSidebar (persistent).
-    This page receives a ``playlist_id`` kwarg from navigation and loads
-    the corresponding tracks inline.
-    """
+# Menu entries: (key, label). Keys in _TAB_PAGES open another page.
+TABS: tuple[tuple[str, str], ...] = (
+    ("artists", "Artists"),
+    ("albums", "Albums"),
+    ("playlists", "Playlists"),
+    ("subs", "Subs"),
+    ("liked", "Liked Songs"),
+    ("recent", "Recent"),
+)
+_TAB_PAGES: dict[str, str] = {
+    "playlists": "playlist",
+    "liked": "liked_songs",
+    "recent": "recently_played",
+}
 
-    _filter_table_id = "#library-tracks"
+_LIST_KINDS: dict[str, str] = {ARTISTS: "artists", ALBUMS: "albums"}
+_EMPTY_TEXT: dict[str, str] = {
+    "artists": "No artists in your library yet.",
+    "albums": "No saved albums yet.",
+}
 
-    DEFAULT_CSS = (
-        """
+
+def _layout(tab: str, level: int) -> tuple[str, str]:
+    """The two panels shown, left then right."""
+    if tab == "albums":
+        return ALBUMS, SONGS
+    return (RELEASES, SONGS) if level == 2 else (ARTISTS, RELEASES)
+
+
+class LibraryPage(Widget):
+    """Two-panel browser for the user's saved artists and albums."""
+
+    DEFAULT_CSS = """
     LibraryPage {
         height: 1fr;
         width: 1fr;
     }
-
-    #content-header {
-        height: auto;
-        max-height: 6;
-        padding: 1 2;
-    }
-
-    .content-title-row {
-        height: auto;
-        width: 1fr;
-    }
-    .content-title-row Label {
-        width: auto;
-    }
-    .content-title {
-        text-style: bold;
-    }
-
-    .content-description {
-        color: $text-muted;
-        text-style: italic;
-    }
-
-    .content-subtitle {
-        color: $text-muted;
-    }
-    #start-radio-btn {
-        width: auto;
-        min-width: 14;
+    #library-tabs {
         height: 1;
-        margin: 0 0 0 1;
         padding: 0 1;
-        color: $primary;
+        margin: 0 0 1 0;
     }
-    #start-radio-btn:hover {
-        background: $primary 30%;
-    }
-
-    .content-title-spacer {
-        width: 1fr;
-        height: 1;
-    }
-
-    #shuffle-lock-btn {
+    .lib-tab {
         width: auto;
         height: 1;
         padding: 0 1;
+        margin: 0 1 0 0;
         color: $text-muted;
     }
-    #shuffle-lock-btn.locked {
-        color: $primary;
-        text-style: bold;
-    }
-    #shuffle-lock-btn:hover {
+    .lib-tab:hover {
         background: $accent 30%;
+        color: $text;
     }
-
-    #empty-state {
+    .lib-tab.active {
+        color: $primary;
+        text-style: bold underline;
+    }
+    .lib-tab.unavailable {
+        text-style: dim;
+    }
+    #library-body {
+        height: 1fr;
+    }
+    #lib-songs-panel {
         width: 1fr;
         height: 1fr;
-        content-align: center middle;
-        color: $text-muted;
+        border: solid $secondary;
+        padding: 0 1;
     }
-
-    #loading-state {
-        width: 1fr;
-        height: 1fr;
-        content-align: center middle;
-        color: $text-muted;
+    #lib-songs-panel:focus-within {
+        border: solid $accent;
     }
-
-    #library-tracks {
+    #lib-songs-title {
+        text-style: bold;
+        margin: 0 0 1 0;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+    #lib-songs {
         height: 1fr;
     }
     """
-        + TRACK_FILTER_CSS
-    )
 
-    is_loading: reactive[bool] = reactive(True)
-
-    # Group of a playlist load and the tail fetch it starts: a new load
-    # supersedes both, and nothing else on this page cancels them.
-    LOAD_GROUP: ClassVar[str] = "library-load"
+    # Right-panel fetches share a group, so the latest selection wins.
+    DETAIL_GROUP: ClassVar[str] = "library-detail"
+    LIST_GROUP: ClassVar[str] = "library-lists"
+    REST_DELAY: ClassVar[float] = 0.5
 
     def __init__(
         self,
         *,
-        playlist_id: str | None = None,
-        cursor_row: int | None = None,
+        tab: str = "artists",
+        level: int = 1,
+        artist: dict[str, Any] | None = None,
+        album: dict[str, Any] | None = None,
+        sorts: dict[str, str] | None = None,
+        seeds: dict[str, int] | None = None,
+        cursor: dict[str, str] | None = None,
+        songs_row: int | None = None,
+        releases: list[dict[str, Any]] | None = None,
+        tracks: list[dict[str, Any]] | None = None,
+        focus: str | None = None,
         name: str | None = None,
         id: str | None = None,
         classes: str | None = None,
     ) -> None:
         super().__init__(name=name, id=id, classes=classes)
-        self._active_playlist_id: str | None = playlist_id
-        self._restore_cursor_row: int | None = cursor_row
-        self._cached_owner: str = "Unknown"
-        self._cached_year: int | str | None = None
-        self._cached_privacy: str = ""
+        self._tab = tab if tab in ("artists", "albums") else "artists"
+        self._level = 2 if level == 2 and self._tab == "artists" else 1
+        self._artist = artist
+        self._album = album
+        self._sorts = dict(sorts or {})
+        self._seeds = dict(seeds or {})
+        self._cursor = dict(cursor or {})
+        self._songs_row = songs_row
+        self._releases = releases
+        self._tracks = tracks
+        self._restore_focus = focus
+        self._rest_timer: Timer | None = None
+        self._loaded_kinds: set[str] = set()
+
+    # ------------------------------------------------------------------
+    # Layout
+    # ------------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        yield Vertical(id="content-header")
-        yield Static("Select a playlist from the sidebar", id="empty-state")
-        yield Static("Loading...", id="loading-state")
-        yield TrackTable(show_album=True, id="library-tracks")
-        yield Input(placeholder="/ Filter tracks...", id="track-filter", classes="track-filter")
+        with Horizontal(id="library-tabs"):
+            for key, label in TABS:
+                classes = "lib-tab unavailable" if key == "subs" else "lib-tab"
+                yield Static(label, id=f"lib-tab-{key}", classes=classes, markup=False)
+        with Horizontal(id="library-body"):
+            yield EntityPanel(
+                "Artists",
+                id=ARTISTS,
+                sort_options=("shuffle", "alpha"),
+                sort_mode=self._sorts.get(ARTISTS, "shuffle"),
+                seed=self._seeds.get(ARTISTS),
+                nouns=("artist", "artists"),
+            )
+            yield EntityPanel(
+                "Albums",
+                id=RELEASES,
+                columns=("title", "year"),
+                sort_options=("alpha", "date"),
+                sort_mode=self._sorts.get(RELEASES, "alpha"),
+                nouns=("release", "releases"),
+            )
+            yield EntityPanel(
+                "Albums",
+                id=ALBUMS,
+                columns=("title", "artist", "year"),
+                show_header=True,
+                sort_options=("shuffle", "alpha"),
+                sort_mode=self._sorts.get(ALBUMS, "shuffle"),
+                seed=self._seeds.get(ALBUMS),
+                nouns=("album", "albums"),
+            )
+            with Vertical(id=SONGS):
+                yield Label("Songs", id="lib-songs-title", markup=False)
+                yield TrackTable(show_album=False, show_index=True, id="lib-songs")
 
     def on_mount(self) -> None:
-        self.query_one("#loading-state").display = False
-        self.query_one("#library-tracks").display = False
-        self.query_one("#content-header").display = False
+        self._apply_layout()
+        if self._releases is not None:
+            self._show_releases(self._releases)
+            self._panel(RELEASES).move_cursor_to(self._cursor.get(RELEASES))
+        if self._tracks is not None:
+            self._show_tracks(self._tracks)
+            if self._songs_row is not None:
+                table = self._songs_table()
+                if 0 <= self._songs_row < table.row_count:
+                    table.move_cursor(row=self._songs_row)
+        elif self._level == 2 and self._album:
+            # Opened from level 1: fetch the album's songs.
+            self._start_detail(self._load_tracks(self._album))
+        self._ensure_list_loaded()
+        self._focus_initial()
 
-        # Auto-load if a playlist_id was provided. navigate_to fills in the
-        # last played playlist when none was asked for.
-        if self._active_playlist_id:
-            self.reload(self._active_playlist_id)
+    def on_unmount(self) -> None:
+        self._cancel_rest_timer()
 
-    def get_nav_state(self) -> dict[str, Any]:
-        """Return state to preserve when navigating away."""
-        state: dict[str, Any] = {}
-        if self._active_playlist_id:
-            state["playlist_id"] = self._active_playlist_id
-        try:
-            table = self.query_one("#library-tracks", TrackTable)
-            if table.display and table.cursor_row is not None:
-                state["cursor_row"] = table.cursor_row
-        except Exception:
-            pass
-        return state
+    def _panel(self, panel_id: str) -> EntityPanel:
+        return self.query_one(f"#{panel_id}", EntityPanel)
 
-    # ------------------------------------------------------------------
-    # Data loading
-    # ------------------------------------------------------------------
+    def _songs_table(self) -> TrackTable:
+        return self.query_one("#lib-songs", TrackTable)
 
-    # First batch size for progressive playlist loading.
-    _FIRST_BATCH = 300
+    def _apply_layout(self) -> None:
+        shown = _layout(self._tab, self._level)
+        for panel_id in (ARTISTS, RELEASES, ALBUMS, SONGS):
+            self.query_one(f"#{panel_id}").display = panel_id in shown
+        for key, _label in TABS:
+            self.query_one(f"#lib-tab-{key}").set_class(key == self._tab, "active")
 
-    def reload(self, playlist_id: str) -> None:
-        """Load *playlist_id* as this page's worker.
+    def _focus_initial(self) -> None:
+        left, right = _layout(self._tab, self._level)
+        target = self._restore_focus if self._restore_focus in (left, right) else None
+        self._restore_focus = None
+        if target is None:
+            target = right if self._level == 2 else left
+        self._focus_panel(target)
 
-        Supersedes the load in flight and its tail fetch, so the tracks a
-        previous load was still fetching are never appended to this one.
-        """
-        self.run_worker(
-            self.load_playlist(playlist_id),
-            name="load-playlist",
-            group=self.LOAD_GROUP,
-            exclusive=True,
-        )
-
-    async def load_playlist(self, playlist_id: str) -> None:
-        """Fetch and display a playlist's tracks."""
-        self._active_playlist_id = playlist_id
-
-        # Show loading state.
-        self.query_one("#empty-state").display = False
-        self.query_one("#library-tracks").display = False
-        self.query_one("#content-header").display = False
-        loading = self.query_one("#loading-state")
-        loading.display = True
-
-        try:
-            ytmusic = cast("YTMHostBase", self.app).ytmusic
-            assert ytmusic is not None
-            data = await ytmusic.get_playlist(
-                playlist_id, limit=self._FIRST_BATCH, order="recently_added"
-            )
-
-            # If user selected a different playlist while we were loading, discard.
-            if self._active_playlist_id != playlist_id:
-                return
-
-            title = data.get("title", "Unknown Playlist")
-            author = data.get("author", {})
-            owner = author.get("name", "Unknown") if isinstance(author, dict) else str(author)
-            privacy = (data.get("privacy") or "").strip()
-            year = data.get("year")
-            raw_tracks = data.get("tracks", [])
-            tracks = normalize_tracks(raw_tracks)
-            track_count = len(tracks)
-            total_count = data.get("trackCount") or track_count
-
-            # Cache metadata for use in refresh_header / _fetch_remaining without extra API calls.
-            self._cached_owner = owner
-            self._cached_year = year
-            self._cached_privacy = privacy
-
-            # Store data for radio button — ensure playlistId is set since
-            # get_playlist() returns 'id' but _start_playlist_radio expects 'playlistId'.
-            self._playlist_data = data
-            self._playlist_data.setdefault("playlistId", playlist_id)
-            # Update header.
-            header = self.query_one("#content-header", Vertical)
-            await header.remove_children()
-            header.display = True
-            title_row = Horizontal(classes="content-title-row")
-            await header.mount(title_row)
-            await title_row.mount(Label(title, classes="content-title", markup=False))
-            await title_row.mount(Static("[▶ Start Radio]", id="start-radio-btn", markup=True))
-            await title_row.mount(Static(classes="content-title-spacer"))
-            host = cast("YTMHostBase", self.app)
-            locked = bool(host.shuffle_prefs.get(playlist_id))
-            lock_label = "Shuffle lock: ON" if locked else "Shuffle lock: off"
-            lock_classes = "locked" if locked else ""
-            await title_row.mount(Static(lock_label, id="shuffle-lock-btn", classes=lock_classes))
-            description = (data.get("description") or "").strip()
-            if description:
-                await header.mount(Label(description, classes="content-description", markup=False))
-            subtitle = build_playlist_subtitle(owner, privacy, year, track_count)
-            if total_count > track_count:
-                subtitle += f" (loading {total_count} total\u2026)"
-            self._subtitle_label = Label(subtitle, classes="content-subtitle", markup=False)
-            await header.mount(self._subtitle_label)
-            unavailable = len(raw_tracks) - track_count
-            if unavailable:
-                await header.mount(
-                    Label(f"{unavailable} unavailable tracks hidden", classes="content-subtitle")
-                )
-
-            # Load tracks into the table.
-            loading.display = False
-            table = self.query_one("#library-tracks", TrackTable)
-            table.display = True
-            table.load_tracks(tracks)
-
-            # Restore cursor position or scroll to the currently-playing track.
-            self._restore_track_cursor(table)
-
-            # Land keyboard focus on the table so Tab / j / k have a starting
-            # point once the page's data has rendered.
-            table.focus()
-
-            # Kick off background fetch for remaining tracks.
-            if total_count > len(raw_tracks):
-                self.run_worker(
-                    self._fetch_remaining(playlist_id, len(raw_tracks)),
-                    name="fetch-remaining",
-                    group=self.LOAD_GROUP,
-                )
-
-        except Exception:
-            logger.exception("Failed to load playlist %s", playlist_id)
-            loading.display = False
-            self.query_one("#empty-state").display = True
-            empty = self.query_one("#empty-state", Static)
-            empty.update("Failed to load playlist")
-
-    async def refresh_header(self, title: str, description: str, privacy: str) -> None:
-        """Update the playlist header in-place after an edit, without reloading tracks."""
-        try:
-            header = self.query_one("#content-header", Vertical)
-            if not header.display:
-                return
-            table = self.query_one("#library-tracks", TrackTable)
-            track_count = len(table.tracks)
-            await header.remove_children()
-            title_row = Horizontal(classes="content-title-row")
-            await header.mount(title_row)
-            await title_row.mount(Label(title, classes="content-title", markup=False))
-            await title_row.mount(Static("[▶ Start Radio]", id="start-radio-btn", markup=True))
-            await title_row.mount(Static(classes="content-title-spacer"))
-            host = cast("YTMHostBase", self.app)
-            playlist_id = self._active_playlist_id or ""
-            locked = bool(host.shuffle_prefs.get(playlist_id)) if playlist_id else False
-            lock_label = "Shuffle lock: ON" if locked else "Shuffle lock: off"
-            lock_classes = "locked" if locked else ""
-            await title_row.mount(Static(lock_label, id="shuffle-lock-btn", classes=lock_classes))
-            if description:
-                await header.mount(Label(description, classes="content-description", markup=False))
-            self._cached_privacy = privacy
-            subtitle = build_playlist_subtitle(
-                self._cached_owner, privacy, self._cached_year, track_count
-            )
-            self._subtitle_label = Label(subtitle, classes="content-subtitle", markup=False)
-            await header.mount(self._subtitle_label)
-        except Exception:
-            logger.exception("Failed to refresh library header after edit")
-
-    def update_track_count(self, delta: int = 0) -> None:
-        """Update the subtitle label to reflect the current table track count.
-
-        *delta* is added to the count — useful when the table hasn't been
-        updated yet (e.g. after adding tracks via the API).
-        """
-        try:
-            table = self.query_one("#library-tracks", TrackTable)
-            track_count = len(table.tracks) + delta
-            subtitle = build_playlist_subtitle(
-                self._cached_owner, self._cached_privacy, self._cached_year, track_count
-            )
-            if hasattr(self, "_subtitle_label") and self._subtitle_label:
-                self._subtitle_label.update(subtitle)
-        except Exception:
-            logger.exception("Failed to update library track count label")
-
-    async def _fetch_remaining(self, playlist_id: str, already_have: int) -> None:
-        """Background fetch for tracks beyond the first batch."""
-        ytmusic = cast("YTMHostBase", self.app).ytmusic
-        assert ytmusic is not None
-        remaining = await ytmusic.get_playlist_remaining(
-            playlist_id, already_have, order="recently_added"
-        )
-        # Discard if user switched playlists while we were fetching.
-        if self._active_playlist_id != playlist_id:
-            return
-        if not remaining:
-            return
-        tracks = normalize_tracks(remaining)
-        try:
-            table = self.query_one("#library-tracks", TrackTable)
-            table.append_tracks(tracks)
-            self.update_track_count()
-        except Exception:
-            logger.debug("Failed to append remaining tracks in library", exc_info=True)
-
-    def _restore_track_cursor(self, table: TrackTable) -> None:
-        """Move cursor to the saved row, or to the currently-playing track."""
-        if table.row_count == 0:
-            return
-
-        row = self._restore_cursor_row
-        self._restore_cursor_row = None
-
-        if row is not None and 0 <= row < table.row_count:
-            table.move_cursor(row=row)
-            return
-
-        # Fall back to the currently-playing track.
-        player = cast("YTMHostBase", self.app).player
-        playing_id = getattr(player, "_current_track", None) if player is not None else None
-        if playing_id and isinstance(playing_id, dict):
-            playing_id = playing_id.get("video_id")
-
-        if not playing_id:
-            queue = getattr(self.app, "queue", None)
-            if queue:
-                current = queue.current_track
-                if current:
-                    playing_id = current.get("video_id")
-
-        if playing_id:
-            for i, track in enumerate(table._tracks):
-                if track.get("video_id") == playing_id:
-                    table.move_cursor(row=i)
-                    return
+    def _focus_panel(self, panel_id: str) -> None:
+        if panel_id == SONGS:
+            self._songs_table().focus()
+        else:
+            self._panel(panel_id).table.focus()
 
     # ------------------------------------------------------------------
-    # Header button clicks
+    # Tabs
     # ------------------------------------------------------------------
 
     def on_click(self, event: Click) -> None:
-        """Handle clicks on header action buttons."""
         widget = event.widget
-        if widget is None:
+        if widget is None or not widget.has_class("lib-tab"):
             return
-        if widget.id == "start-radio-btn":
-            event.stop()
-            data = getattr(self, "_playlist_data", None)
-            if data:
-                self.run_worker(
-                    cast("YTMHostBase", self.app)._start_playlist_radio(data),
-                    name="start_radio",
-                    group="start-radio",
-                    exclusive=True,
-                )
-        elif widget.id == "shuffle-lock-btn":
-            event.stop()
-            self._toggle_shuffle_lock()
+        event.stop()
+        self.select_tab((widget.id or "").removeprefix("lib-tab-"))
 
-    def _toggle_shuffle_lock(self) -> None:
-        """Flip the per-playlist Shuffle lock and update the button label."""
-        playlist_id = self._active_playlist_id
-        if not playlist_id:
-            return
+    def select_tab(self, key: str) -> None:
         host = cast("YTMHostBase", self.app)
-        currently_locked = bool(host.shuffle_prefs.get(playlist_id))
-        new_locked = not currently_locked
-        host.shuffle_prefs.set(playlist_id, new_locked)
-        # Update button visuals.
-        try:
-            btn = self.query_one("#shuffle-lock-btn", Static)
-            btn.update("Shuffle lock: ON" if new_locked else "Shuffle lock: off")
-            if new_locked:
-                btn.add_class("locked")
-            else:
-                btn.remove_class("locked")
-        except Exception:
-            logger.debug("Failed to update shuffle-lock-btn label", exc_info=True)
-        # If we just locked AND the queue is currently this playlist, force
-        # shuffle on; if we unlocked, leave shuffle as-is (lock is one-way
-        # enforcement on entry, not a toggle of current state).
-        if new_locked and host.queue.current_context_id == playlist_id:
-            if not host.queue.shuffle_enabled:
-                host.queue.toggle_shuffle()
-                host._refresh_queue_page()
-                try:
-                    bar = host.query_one("#playback-bar")
-                    bar.update_shuffle(host.queue.shuffle_enabled)  # type: ignore[attr-defined]
-                except Exception:
-                    pass
-        # Refresh the playback-bar shuffle button enabled/disabled state.
-        try:
-            bar = host.query_one("#playback-bar")
-            bar.refresh_shuffle_lock_state()  # type: ignore[attr-defined]
-        except Exception:
-            logger.debug("Failed to refresh playback-bar lock state", exc_info=True)
+        if key in _TAB_PAGES:
+            # call_later: the swap removes this page, which must not wait
+            # inside its own handler for that to finish.
+            host.call_later(host.navigate_to, _TAB_PAGES[key])
+            return
+        if key == "subs":
+            host.notify("Subscriptions aren't in the Library yet.", timeout=2)
+            return
+        if key not in ("artists", "albums") or key == self._tab:
+            return
+        self._cancel_rest_timer()
+        self._tab = key
+        self._apply_layout()
+        self._ensure_list_loaded()
+        self._focus_panel(_layout(self._tab, self._level)[0])
 
     # ------------------------------------------------------------------
-    # Track selection → play
+    # Saved artists and albums
+    # ------------------------------------------------------------------
+
+    def _ensure_list_loaded(self) -> None:
+        """Fill the current tab's list from the cache, then refresh it."""
+        panel_id = ARTISTS if self._tab == "artists" else ALBUMS
+        kind = _LIST_KINDS[panel_id]
+        if kind in self._loaded_kinds:
+            return
+        self._loaded_kinds.add(kind)
+        host = cast("YTMHostBase", self.app)
+        panel = self._panel(panel_id)
+        cached = host.library_cache.cached(kind)
+        if cached is not None:
+            self._fill_list(panel_id, cached)
+        else:
+            panel.show_message("Loading your library…")
+        if not host.library_cache.is_fresh(kind):
+            # Not exclusive: each list is refreshed once per page, and the
+            # artists and albums refreshes must not cancel each other.
+            self.run_worker(
+                self._refresh_list(panel_id), name=f"library-{kind}", group=self.LIST_GROUP
+            )
+
+    async def _refresh_list(self, panel_id: str) -> None:
+        kind = _LIST_KINDS[panel_id]
+        host = cast("YTMHostBase", self.app)
+        ytmusic = host.ytmusic
+        if ytmusic is None:
+            return
+        fetch = (
+            ytmusic.get_library_song_artists
+            if kind == "artists"
+            else ytmusic.get_all_library_albums
+        )
+        items = await host.library_cache.refresh(kind, fetch)
+        panel = self._panel(panel_id)
+        if items is None:
+            if not panel.items:
+                panel.show_message("Couldn't load your library.")
+            return
+        current = panel.highlighted_item()
+        if current is not None:
+            self._cursor[panel_id] = current.get("browseId", "")
+        self._fill_list(panel_id, items)
+
+    def _fill_list(self, panel_id: str, items: list[dict[str, Any]]) -> None:
+        panel = self._panel(panel_id)
+        if not items:
+            panel.show_message(_EMPTY_TEXT[_LIST_KINDS[panel_id]])
+            return
+        panel.load_items(items)
+        panel.move_cursor_to(self._cursor.get(panel_id))
+
+    # ------------------------------------------------------------------
+    # Opening rows
+    # ------------------------------------------------------------------
+
+    def on_entity_panel_item_highlighted(self, event: EntityPanel.ItemHighlighted) -> None:
+        event.stop()
+        if event.panel_id == RELEASES and self._level == 1:
+            return  # nothing to its right to fill
+        self._cancel_rest_timer()
+        panel_id, item = event.panel_id, event.item_data
+        self._rest_timer = self.set_timer(
+            self.REST_DELAY, lambda: self._open(panel_id, item, explicit=False)
+        )
+
+    def on_entity_panel_item_selected(self, event: EntityPanel.ItemSelected) -> None:
+        event.stop()
+        self._cancel_rest_timer()
+        self._open(event.panel_id, event.item_data, explicit=True)
+
+    def on_entity_panel_sort_changed(self, event: EntityPanel.SortChanged) -> None:
+        event.stop()
+
+    def _cancel_rest_timer(self) -> None:
+        if self._rest_timer is not None:
+            self._rest_timer.stop()
+            self._rest_timer = None
+
+    def _open(self, panel_id: str, item: dict[str, Any], *, explicit: bool) -> None:
+        """Fill the panel to the right of *panel_id* with *item*'s contents.
+
+        *explicit* is True for Enter or a click, which also moves the
+        keyboard to that panel; the cursor-rest timer passes False.
+        """
+        self._rest_timer = None
+        host = cast("YTMHostBase", self.app)
+        browse_id = item.get("browseId") or ""
+        if not browse_id:
+            host.notify("No ID available for this item.", severity="warning", timeout=2)
+            return
+
+        if panel_id == ARTISTS:
+            shown = self._artist is not None and self._artist.get("browseId") == artist_id(
+                browse_id
+            )
+            if not (shown and self._releases is not None):
+                name = str(item.get("artist") or item.get("title") or "Unknown artist")
+                self._start_detail(self._load_releases(artist_id(browse_id), name))
+            if explicit:
+                self._focus_panel(RELEASES)
+            return
+
+        if panel_id == RELEASES and self._level == 1:
+            if explicit:
+                self._open_album_page(item)
+            return
+
+        # An album in the Albums tab, or another album at level 2.
+        shown = self._album is not None and self._album.get("browseId") == browse_id
+        if not (shown and self._tracks is not None):
+            album = {"browseId": browse_id, "title": str(item.get("title") or "Unknown album")}
+            self._start_detail(self._load_tracks(album))
+        if explicit:
+            self._focus_panel(SONGS)
+
+    def _open_album_page(self, item: dict[str, Any]) -> None:
+        """Level 1 -> level 2, as a navigation step Back can undo."""
+        state = self.get_nav_state()
+        state.update(
+            level=2,
+            album={"browseId": item.get("browseId"), "title": str(item.get("title") or "")},
+            tracks=None,
+            songs_row=None,
+            focus=SONGS,
+        )
+        state["cursor"] = {**state.get("cursor", {}), RELEASES: item.get("browseId", "")}
+        host = cast("YTMHostBase", self.app)
+        host.call_later(host.navigate_to, "library", **state)
+
+    def _start_detail(self, work: Any) -> None:
+        self.run_worker(work, name="library-detail", group=self.DETAIL_GROUP, exclusive=True)
+
+    async def _load_releases(self, browse_id: str, name: str) -> None:
+        """Fill the Albums panel with *browse_id*'s full discography."""
+        host = cast("YTMHostBase", self.app)
+        panel = self._panel(RELEASES)
+        panel.set_suffix(name)
+        try:
+            releases = host.library_cache.discography(browse_id)
+            if releases is None:
+                panel.show_message(f"Loading {name}…")
+                ytmusic = host.ytmusic
+                assert ytmusic is not None
+                data = await ytmusic.get_artist(browse_id)
+                if not data:
+                    panel.show_message("Couldn't load this artist.")
+                    return
+                await expand_artist_discography(ytmusic, data)
+                name = str(data.get("name") or name)
+                releases = artist_releases(data)
+                host.library_cache.store_discography(browse_id, releases)
+            self._artist = {"browseId": browse_id, "artist": name}
+            self._show_releases(releases)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Failed to load artist %s in the library", browse_id)
+            panel.show_message("Couldn't load this artist.")
+
+    def _show_releases(self, releases: list[dict[str, Any]]) -> None:
+        self._releases = list(releases)
+        panel = self._panel(RELEASES)
+        if self._artist:
+            panel.set_suffix(str(self._artist.get("artist") or ""))
+        if releases:
+            panel.load_items(releases)
+        else:
+            panel.show_message("No albums found for this artist.")
+
+    async def _load_tracks(self, album: dict[str, Any]) -> None:
+        """Fill the Songs panel with *album*'s track list."""
+        host = cast("YTMHostBase", self.app)
+        title_label = self.query_one("#lib-songs-title", Label)
+        title = str(album.get("title") or "")
+        title_label.update(f"Songs · {isolate_bidi(title)} — loading…")
+        try:
+            ytmusic = host.ytmusic
+            assert ytmusic is not None
+            data = await ytmusic.get_album(album["browseId"])
+            if not data:
+                title_label.update("Songs · Couldn't load this album.")
+                return
+            self._album = {"browseId": album["browseId"], "title": data.get("title") or title}
+            self._show_tracks(normalize_tracks(data.get("tracks", [])))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Failed to load album %s in the library", album.get("browseId"))
+            title_label.update("Songs · Couldn't load this album.")
+
+    def _show_tracks(self, tracks: list[dict[str, Any]]) -> None:
+        self._tracks = list(tracks)
+        title = str((self._album or {}).get("title") or "")
+        label = f"Songs · {isolate_bidi(title)}" if title else "Songs"
+        self.query_one("#lib-songs-title", Label).update(label)
+        self._songs_table().load_tracks(self._tracks)
+
+    # ------------------------------------------------------------------
+    # Songs
     # ------------------------------------------------------------------
 
     async def on_track_table_track_selected(self, event: TrackTable.TrackSelected) -> None:
-        """Queue all tracks and start playback from the selected one."""
+        """Play the album from the selected song."""
         event.stop()
-        table = self.query_one("#library-tracks", TrackTable)
         host = cast("YTMHostBase", self.app)
-        if self._active_playlist_id:
-            host._active_library_playlist_id = self._active_playlist_id
         await host._replace_queue_and_play(
-            table.tracks,
-            entity_id=self._active_playlist_id,
+            self._songs_table().tracks,
+            entity_id=(self._album or {}).get("browseId"),
             start_index=event.index,
             autoplay=False,
         )
         await host.play_track(event.track)
 
     # ------------------------------------------------------------------
-    # Vim-style action handler
+    # Menus and app keys
     # ------------------------------------------------------------------
+
+    def on_entity_panel_item_right_clicked(self, event: EntityPanel.ItemRightClicked) -> None:
+        event.stop()
+        from ytm_player.ui.popups.actions import open_entity_actions
+
+        item_type = _PANEL_ITEM_TYPES.get(event.panel_id, "album")
+        item = event.item_data
+        if item_type == "artist":
+            item = {**item, "browseId": artist_id(item.get("browseId"))}
+        open_entity_actions(cast("YTMHostBase", self.app), item, item_type, source="library")
+
+    def _focused_panel(self) -> EntityPanel | None:
+        node = self.app.focused
+        while node is not None and node is not self:
+            if isinstance(node, EntityPanel):
+                return node
+            node = node.parent
+        return None
+
+    def focused_entity(self) -> tuple[dict[str, Any], str] | None:
+        """The highlighted artist or album when a list has focus, else None.
+
+        Lets the app-level Add to Queue / Play Next keys act on an album row
+        the way they act on a song row.
+        """
+        panel = self._focused_panel()
+        if panel is None:
+            return None
+        item_type = _PANEL_ITEM_TYPES.get(panel.id or "")
+        if item_type is None:
+            return None
+        return panel.highlighted_item() or {}, item_type
+
+    def get_nav_state(self) -> dict[str, Any]:
+        """The page as it is now, to rebuild it on Back/Forward."""
+        sorts: dict[str, str] = {}
+        seeds: dict[str, int] = {}
+        cursor: dict[str, str] = dict(self._cursor)
+        for panel_id in (ARTISTS, RELEASES, ALBUMS):
+            try:
+                panel = self._panel(panel_id)
+            except Exception:
+                continue
+            sorts[panel_id] = panel.sort_mode
+            seeds[panel_id] = panel.seed
+            item = panel.highlighted_item()
+            if item is not None:
+                cursor[panel_id] = item.get("browseId", "")
+        state: dict[str, Any] = {
+            "tab": self._tab,
+            "level": self._level,
+            "artist": self._artist,
+            "album": self._album,
+            "sorts": sorts,
+            "seeds": seeds,
+            "cursor": cursor,
+            "releases": self._releases,
+            "tracks": self._tracks,
+        }
+        try:
+            table = self._songs_table()
+            if self._tracks is not None and table.row_count:
+                state["songs_row"] = table.cursor_row
+        except Exception:
+            pass
+        focused = self._focused_panel()
+        if focused is not None:
+            state["focus"] = focused.id
+        elif isinstance(self.app.focused, TrackTable):
+            state["focus"] = SONGS
+        return state
 
     async def handle_action(self, action: Action, count: int = 1) -> None:
         """Process vim-style navigation actions dispatched from the app."""
-        try:
-            table = self.query_one("#library-tracks", TrackTable)
-            if table.display:
-                await table.handle_action(action, count)
-        except Exception:
-            logger.debug("Failed to dispatch action to library track table", exc_info=True)
+        focused = self.app.focused
+        if action == Action.FILTER:
+            panel = self._focused_panel()
+            if panel is None:
+                panel = self._panel(_layout(self._tab, self._level)[0])
+            panel.show_filter()
+            return
+        if isinstance(focused, TrackTable):
+            await focused.handle_action(action, count)
+            return
+        if isinstance(focused, EntityTable):
+            _move_entity_cursor(focused, action, count)
+
+
+def _move_entity_cursor(table: DataTable, action: Action, count: int) -> None:
+    match action:
+        case Action.MOVE_DOWN:
+            for _ in range(max(1, count)):
+                table.action_cursor_down()
+        case Action.MOVE_UP:
+            for _ in range(max(1, count)):
+                table.action_cursor_up()
+        case Action.PAGE_DOWN:
+            table.action_page_down()
+        case Action.PAGE_UP:
+            table.action_page_up()
+        case Action.GO_TOP:
+            table.move_cursor(row=0)
+        case Action.GO_BOTTOM:
+            table.move_cursor(row=max(0, table.row_count - 1))
+        case Action.SELECT:
+            table.action_select_cursor()

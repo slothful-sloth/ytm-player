@@ -776,7 +776,7 @@ async def test_sidebar_playlist_double_click_plays_without_leaving_library():
 
     # The sidebar emits Selected on the first click, then DoubleClicked.
     await SidebarMixin.on_playlist_sidebar_playlist_selected(h, message)
-    h.navigate_to.assert_awaited_once_with("library", playlist_id="PL")
+    h.navigate_to.assert_awaited_once_with("playlist", playlist_id="PL")
     h.navigate_to.reset_mock()
     await SidebarMixin.on_playlist_sidebar_playlist_double_clicked(h, message)
 

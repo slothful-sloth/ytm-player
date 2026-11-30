@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from ytm_player.services.download import DownloadService
     from ytm_player.services.history import HistoryManager
     from ytm_player.services.lastfm import LastFMService
+    from ytm_player.services.library_cache import LibraryCache
     from ytm_player.services.mediakeys import MediaKeysService
     from ytm_player.services.mpris import MPRISService
     from ytm_player.services.player import Player
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
     class PageWidget(Protocol):
         """Structural type for page widgets mounted in #main-content.
 
-        All concrete page classes (LibraryPage, SearchPage, etc. plus
+        All concrete page classes (PlaylistPage, LibraryPage, SearchPage, etc. plus
         the internal _PlaceholderPage) inherit from ``textual.widget.Widget``
         and implement ``handle_action``/``get_nav_state``.  This Protocol
         captures the subset of the surface that the app mixins actually
@@ -90,6 +91,7 @@ if TYPE_CHECKING:
         lastfm: LastFMService | None
         downloader: DownloadService
         shuffle_prefs: ShufflePreferences
+        library_cache: LibraryCache
 
         # ── Key input state ────────────────────────────────────────────
         _key_buffer: list[str]

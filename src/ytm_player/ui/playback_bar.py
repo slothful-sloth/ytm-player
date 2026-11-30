@@ -533,7 +533,6 @@ class FooterBar(Widget):
     _PAGE_ACTIONS = {
         "library",
         "search",
-        "browse",
         "queue",
         "help",
     }
@@ -547,10 +546,7 @@ class FooterBar(Widget):
             # Page navigation.
             yield _FooterButton("Library", "library", id="footer-library")
             yield _FooterButton("Search", "search", id="footer-search")
-            yield _FooterButton("Browse", "browse", id="footer-browse")
             yield _FooterButton("Queue", "queue", id="footer-queue")
-            # Spotify import.
-            yield _FooterButton("Import", "spotify_import")
             # Help pushed to far right.
             yield _FooterButton("?", "help", id="footer-help")
 

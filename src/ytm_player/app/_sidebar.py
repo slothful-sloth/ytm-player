@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from ytm_player.app._base import YTMHostBase
+from ytm_player.app._navigation import sidebar_default_for
 from ytm_player.app._ownership import Policy, owns_request, playback_request
 from ytm_player.ui.header_bar import HeaderBar
 from ytm_player.ui.popups.actions import ActionsPopup
@@ -29,7 +30,7 @@ class SidebarMixin(YTMHostBase):
     def _toggle_playlist_sidebar(self) -> None:
         """Toggle the playlist sidebar for the current page."""
         page = self._current_page or "library"
-        current = self._sidebar_per_page.get(page, self._sidebar_default)
+        current = self._sidebar_per_page.get(page, sidebar_default_for(page, self._sidebar_default))
         new_state = not current
         self._sidebar_per_page[page] = new_state
         self._apply_playlist_sidebar(new_state)
@@ -122,12 +123,12 @@ class SidebarMixin(YTMHostBase):
     def _is_playlist_sidebar_visible(self) -> bool:
         """Whether the Playlists sidebar is shown on the current page."""
         page = self._current_page or "library"
-        return self._sidebar_per_page.get(page, self._sidebar_default)
+        return self._sidebar_per_page.get(page, sidebar_default_for(page, self._sidebar_default))
 
     def _ensure_playlist_sidebar_visible(self) -> None:
         """Show the Playlists sidebar on the current page if it is hidden."""
         page = self._current_page or "library"
-        if not self._sidebar_per_page.get(page, self._sidebar_default):
+        if not self._sidebar_per_page.get(page, sidebar_default_for(page, self._sidebar_default)):
             self._sidebar_per_page[page] = True
             self._apply_playlist_sidebar(True)
 
@@ -276,7 +277,7 @@ class SidebarMixin(YTMHostBase):
         item = message.item_data
         playlist_id = item.get("playlistId") or item.get("browseId")
         if playlist_id:
-            await self.navigate_to("library", playlist_id=playlist_id)
+            await self.navigate_to("playlist", playlist_id=playlist_id)
 
     @playback_request(Policy.FOREGROUND)
     async def on_playlist_sidebar_playlist_double_clicked(
@@ -486,15 +487,15 @@ class SidebarMixin(YTMHostBase):
             logger.exception("Failed to update sidebar panel after edit")
 
         try:
-            from ytm_player.ui.pages.library import LibraryPage
+            from ytm_player.ui.pages.playlist import PlaylistPage
 
             active_pid = self._current_page_kwargs.get("playlist_id", "")
-            if self._current_page == "library" and active_pid in (
+            if self._current_page == "playlist" and active_pid in (
                 playlist_id,
                 raw_id,
                 f"VL{raw_id}",
             ):
-                library = self.query_one(LibraryPage)
+                library = self.query_one(PlaylistPage)
                 await library.refresh_header(name, description, privacy)
         except Exception:
             logger.exception("Failed to refresh library header after playlist edit")
@@ -533,17 +534,17 @@ class SidebarMixin(YTMHostBase):
                 # before this worker resumes. Safe to wait: this is a worker.
                 while not self._nav_idle.is_set():
                     await self._nav_idle.wait()
-                # If the deleted playlist is currently open — as a library page
-                # or as a playlist context page — navigate to plain library.
+                # If the deleted playlist is currently open — as a playlist page
+                # or as a playlist context page — navigate to the empty playlist page.
                 active_pid = self._current_page_kwargs.get("playlist_id", "")
-                if self._current_page == "library" and active_pid in dead_ids:
-                    await self.navigate_to("library", playlist_id=None)
+                if self._current_page == "playlist" and active_pid in dead_ids:
+                    await self.navigate_to("playlist", playlist_id=None)
                 elif (
                     self._current_page == "context"
                     and self._current_page_kwargs.get("context_type") == "playlist"
                     and self._current_page_kwargs.get("context_id", "") in dead_ids
                 ):
-                    await self.navigate_to("library", playlist_id=None)
+                    await self.navigate_to("playlist", playlist_id=None)
                 # Purge AFTER the conditional navigation above — navigate_to
                 # refreshes the dying page's state into the nav cache, which
                 # would re-introduce the dead playlist_id if we purged first.

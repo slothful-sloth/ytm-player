@@ -10,11 +10,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 **New features**
 
+- **New Library page for browsing artists and albums**: a menu at the top of the Library lists Artists, Albums, Playlists, Subs, Liked Songs and Recent. **Artists** lists everyone whose songs you have saved, in random order to help you rediscover your collection; "⤨ Shuffle" shuffles again and "A–Z" sorts them. Moving the cursor to an artist shows their complete discography on the right after half a second, and Enter or a click shows it at once. Opening an album there moves it to the left and lists its songs on the right; Back returns to the artist list as you left it. **Albums** lists your saved albums (title, artist and year), also shuffled or A–Z, with the highlighted album's songs on the right. Each list has a `/` filter, a right-click menu, and the Add to Queue and Play Next keys work on albums. Your saved artists and albums are kept on disk, so the page opens at once and updates in the background. Playlists, Liked Songs and Recent open their pages for now, Subs is not built yet, and the playlist sidebar is hidden on the Library page (the header toggle still shows it).
+
 - **Search drills down in place**: the Search page now shows Artists above Albums on the left and Songs on the right, and the Playlists section is gone. Selecting an artist fills Albums with their complete albums, singles and EPs, and fills Songs with their top songs, without leaving the page. Selecting an album fills Songs with its track list, and playing a song from it queues the album. Artists keeps the search results, so another artist is one selection away, and the Albums and Songs titles name what they show. Running the search again brings back the original results. For the full artist page, right-click an artist and choose Go to Artist.
 
 - **Sort an artist's albums alphabetically**: the Albums panel on the Search page has a toggle on its title line. "Sort alphabetical" sorts albums, singles and EPs together A–Z; the toggle then reads "Sort by date", which sorts newest first, with undated releases last. Until you use it, albums keep YouTube Music's order. The choice applies to every artist and search until you quit, and survives leaving the Search page.
 
 **Changes**
+
+- **Browse and Import are no longer in the footer**: Browse is still on `g b`, and a Spotify playlist can still be imported with `ytm import <url>`.
+
+- **The playlist view is now its own page**: choosing a playlist in the sidebar opens it as before, but the Library button and `g l` open the new Library page. The startup page setting `library` opens the new page too.
 
 - **Album and artist rows use the full panel width**: in the Search page's Albums and Artists panels, the year (or subscriber count) now has its own right-aligned column, and the title takes the rest of the row. Titles are no longer cut at 60 characters. They end in "…" only when the panel is too narrow, so a wider window shows more. "Single" and "EP" follow the title.
 

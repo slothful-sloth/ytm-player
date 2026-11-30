@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
-from ytm_player.ui.pages.library import LibraryPage
+from ytm_player.ui.pages.playlist import PlaylistPage
 from ytm_player.ui.popups.confirm_popup import ConfirmPopup
 from ytm_player.ui.popups.playlist_picker import PlaylistPicker
 
@@ -33,12 +33,12 @@ async def _add(video_ids: list[str], tracks: list[dict]) -> tuple[MagicMock, Mag
     app = MagicMock()
     app.ytmusic.add_playlist_items = AsyncMock(return_value="success")
     app.ytmusic.last_added_set_video_ids = {vid: f"set-{vid}" for vid in video_ids}
-    app._current_page = "library"
+    app._current_page = "playlist"
     app._current_page_kwargs = {"playlist_id": "PL1"}
     library = MagicMock()
     table = MagicMock()
     library.query_one.return_value = table
-    app.query_one = lambda selector, *_a: library if selector is LibraryPage else MagicMock()
+    app.query_one = lambda selector, *_a: library if selector is PlaylistPage else MagicMock()
 
     with (
         patch.object(type(picker), "app", new_callable=PropertyMock, return_value=app),
