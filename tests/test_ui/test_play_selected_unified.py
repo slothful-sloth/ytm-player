@@ -233,7 +233,8 @@ async def test_liked_songs_selection_uses_unified_path(monkeypatch):
 @pytest.mark.parametrize(
     ("page_cls", "attrs", "expected_entity"),
     [
-        (SearchPage, {}, None),
+        (SearchPage, {"_songs_entity_id": None}, None),  # plain search results
+        (SearchPage, {"_songs_entity_id": "MPREalb"}, "MPREalb"),  # drilled-down album
         (BrowsePage, {}, None),  # charts table
         (ContextPage, {"context_id": "PLctx"}, "PLctx"),
         (LibraryPage, {"_active_playlist_id": "PLlib"}, "PLlib"),

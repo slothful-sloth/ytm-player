@@ -38,7 +38,7 @@ _SORT_KEYS: dict[str, Callable[[dict], Any]] = {
 class TrackTable(DataTable):
     """A DataTable subclass for displaying lists of tracks.
 
-    Columns: mark, #, Title, Artist, Album, Duration.
+    Columns: mark, #, Title, Duration, Artist, Album.
 
     Tracks are stored as dicts matching the queue/search result format:
         {
@@ -318,10 +318,10 @@ class TrackTable(DataTable):
         if self._show_index:
             self.add_column("#", width=w(ui.col_index), key="index")
         self.add_column("Title", width=w(ui.col_title), key="title")
+        self.add_column("Duration", width=w(ui.col_duration), key="duration")
         self.add_column("Artist", width=w(ui.col_artist), key="artist")
         if self._show_album:
             self.add_column("Album", width=w(ui.col_album), key="album")
-        self.add_column("Duration", width=w(ui.col_duration), key="duration")
 
     # -- Data loading -----------------------------------------------------
 
@@ -338,6 +338,7 @@ class TrackTable(DataTable):
         self._occurrence_keys = list(keys) if keys is not None else None
         self._reset_selection()
         self.clear()
+        self._reset_auto_widths()
         # Stamp each track with its original playlist position.
         self._all_tracks = []
         self._tracks = []
@@ -570,10 +571,10 @@ class TrackTable(DataTable):
         # Text, not str: DataTable parses a str cell as markup, and this is
         # outside text ("[live]" would vanish, "[/x]" would raise).
         cells.append(Text(isolate_bidi(reorder_rtl_line(title or ""))))
+        cells.append(format_duration(duration) if duration else "--:--")
         cells.append(Text(isolate_bidi(reorder_rtl_line(artist))))
         if self._show_album:
             cells.append(Text(isolate_bidi(reorder_rtl_line(album))))
-        cells.append(format_duration(duration) if duration else "--:--")
 
         video_id = track.get("video_id", f"row_{index}")
         # Pass a label on every row so Textual reserves the row-label
@@ -891,8 +892,25 @@ class TrackTable(DataTable):
         self._invalidate_table()
         self._refill_pending = False
 
+    def _reset_auto_widths(self) -> None:
+        """Forget the content widths measured for the previous list.
+
+        ``DataTable.clear()`` keeps each column's ``content_width``, and
+        adding rows only ever grows it. A table that is reloaded in place
+        (the Search page's Songs panel) would otherwise keep the widest
+        Title, Artist or Album it has ever shown. The rows added next grow
+        the widths back to what this list needs. A width set in config or
+        by dragging is a fixed ``width`` and isn't affected.
+        """
+        for column in self.columns.values():
+            column.content_width = column.label.cell_len
+
     def _fill_title_column(self) -> None:
-        """Expand the Title column to fill any remaining table width."""
+        """Size Title to its longest title, widened to fill any spare width.
+
+        Title is never cut shorter than its content: when the columns
+        together are wider than the table, the table scrolls sideways.
+        """
         if self._resize_col is not None or self._title_manual_width:
             return
         # Not self.size.width: that still counts the vertical scrollbar's cells.
@@ -906,9 +924,8 @@ class TrackTable(DataTable):
         available = width - self._row_label_column_width
         used = sum(col.get_render_width(self) for col in self.ordered_columns if col.key != "title")
         remaining = available - used - 2 * self.cell_padding
-        if remaining > 10:
-            title_col.width = remaining
-            title_col.auto_width = False
+        title_col.width = max(remaining, title_col.content_width)
+        title_col.auto_width = False
 
     def _column_at_edge(self, x: int) -> Column | None:
         """Return the Column whose right edge is near *x*, or None."""

@@ -6,6 +6,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+### Unreleased
+
+**New features**
+
+- **Search drills down in place**: the Search page now shows Artists above Albums on the left and Songs on the right, and the Playlists section is gone. Selecting an artist fills Albums with their complete albums, singles and EPs, and fills Songs with their top songs, without leaving the page. Selecting an album fills Songs with its track list, and playing a song from it queues the album. Artists keeps the search results, so another artist is one selection away, and the Albums and Songs titles name what they show. Running the search again brings back the original results. For the full artist page, right-click an artist and choose Go to Artist.
+
+- **Sort an artist's albums alphabetically**: the Albums panel on the Search page has a toggle on its title line. "Sort alphabetical" sorts albums, singles and EPs together A–Z; the toggle then reads "Sort by date", which sorts newest first, with undated releases last. Until you use it, albums keep YouTube Music's order. The choice applies to every artist and search until you quit, and survives leaving the Search page.
+
+**Changes**
+
+- **Album and artist rows use the full panel width**: in the Search page's Albums and Artists panels, the year (or subscriber count) now has its own right-aligned column, and the title takes the rest of the row. Titles are no longer cut at 60 characters. They end in "…" only when the panel is too narrow, so a wider window shows more. "Single" and "EP" follow the title.
+
+- **Duration comes right after Title in every song list**: Search, Queue, Library, Liked Songs, Recently Played and the album and artist pages.
+
+**Fixes**
+
+- **Add to Queue and Play Next keys work on albums in Search**: with a row in the Albums panel highlighted, the keys now queue that album's tracks, as the right-click menu does. They used to fall back to the song that was playing and queue it again. On an artist row, or a panel with nothing highlighted, they now show a warning.
+
+- **Song lists no longer keep a column too wide after loading another list**: once a list with a very long artist name had been shown in a table, the Artist and Album columns kept that width for every later list, so Title shrank to a few characters and the table scrolled sideways. This was most visible on the Search page, which reuses one Songs table for every album. Columns now resize for each list. Song titles are no longer cut to fit, either: Title is at least as wide as the longest title and fills any spare width, and a list too wide for the panel scrolls sideways.
+
 ### v2.3.0 (2026-11-25)
 
 **New features**

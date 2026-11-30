@@ -724,8 +724,11 @@ async def test_real_ui_wrapper_captures_before_worker_starts(source):
     h.run_worker.side_effect = lambda coro, **kwargs: pending.append(coro)
     item = {"playlistId": "PL", "title": "Playlist"}
     if source == "search":
+        # The Search page has no playlists panel; albums take the same
+        # play_all path through _dispatch_entity_action.
         page = SimpleNamespace(app=h)
-        event = SimpleNamespace(item_data=item, panel_id="playlists-panel")
+        album = {"browseId": "MPREb_album", "title": "Album"}
+        event = SimpleNamespace(item_data=album, panel_id="albums-panel")
         SearchPage.on_search_result_panel_item_right_clicked(page, event)
         h.push_screen.call_args.args[1]("play_all")
     elif source == "sidebar":

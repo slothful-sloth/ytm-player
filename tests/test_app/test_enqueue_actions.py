@@ -57,16 +57,23 @@ class TestEnqueueHelpers:
         assert "track" in host.notify.call_args[0][0]
 
 
+def _host() -> MagicMock:
+    """A host whose current page has no focused album or artist row."""
+    host = MagicMock()
+    host._enqueue_focused_entity = MagicMock(return_value=False)
+    return host
+
+
 class TestAddFocusedToQueue:
     def test_enqueues_resolved_track(self):
-        host = MagicMock()
+        host = _host()
         track = {"video_id": "v1", "title": "Song"}
         host._resolve_action_track = MagicMock(return_value=track)
         TrackActionsMixin._add_focused_to_queue(host)
         host._enqueue_track.assert_called_once_with(track)
 
     def test_warns_and_noops_without_track(self):
-        host = MagicMock()
+        host = _host()
         host._resolve_action_track = MagicMock(return_value=None)
         TrackActionsMixin._add_focused_to_queue(host)
         host._enqueue_track.assert_not_called()
@@ -76,16 +83,76 @@ class TestAddFocusedToQueue:
 
 class TestPlayFocusedNext:
     def test_plays_resolved_track_next(self):
-        host = MagicMock()
+        host = _host()
         track = {"video_id": "v1", "title": "Song"}
         host._resolve_action_track = MagicMock(return_value=track)
         TrackActionsMixin._play_focused_next(host)
         host._play_track_next.assert_called_once_with(track)
 
     def test_warns_and_noops_without_track(self):
-        host = MagicMock()
+        host = _host()
         host._resolve_action_track = MagicMock(return_value=None)
         TrackActionsMixin._play_focused_next(host)
         host._play_track_next.assert_not_called()
         host.notify.assert_called_once()
         assert host.notify.call_args.kwargs.get("severity") == "warning"
+
+
+class TestFocusedEntity:
+    """Z / X on a focused album row (Search page panels) queue the album."""
+
+    def test_page_without_focused_entity_returns_none(self):
+        host = MagicMock()
+        host._get_current_page = MagicMock(return_value=object())
+        assert TrackActionsMixin._focused_entity(host) is None
+
+    def test_asks_the_page(self):
+        host = MagicMock()
+        album = {"browseId": "MPREa", "title": "Album"}
+        page = MagicMock()
+        page.focused_entity = MagicMock(return_value=(album, "album"))
+        host._get_current_page = MagicMock(return_value=page)
+        assert TrackActionsMixin._focused_entity(host) == (album, "album")
+
+    def test_nothing_focused_falls_through(self):
+        host = MagicMock()
+        host._focused_entity = MagicMock(return_value=None)
+        assert TrackActionsMixin._enqueue_focused_entity(host, "add_to_queue") is False
+        host.run_worker.assert_not_called()
+
+    def test_album_dispatches_like_the_right_click_menu(self):
+        host = MagicMock()
+        album = {"browseId": "MPREa", "title": "Album"}
+        host._focused_entity = MagicMock(return_value=(album, "album"))
+        assert TrackActionsMixin._enqueue_focused_entity(host, "play_next") is True
+        host._dispatch_entity_action.assert_called_once_with("play_next", album, "album")
+        host.run_worker.assert_called_once()
+
+    def test_no_highlighted_row_warns_instead_of_queueing_the_playing_track(self):
+        host = MagicMock()
+        host._focused_entity = MagicMock(return_value=({}, "album"))
+        assert TrackActionsMixin._enqueue_focused_entity(host, "add_to_queue") is True
+        host._dispatch_entity_action.assert_not_called()
+        assert host.notify.call_args.kwargs.get("severity") == "warning"
+
+    def test_artist_warns_instead_of_queueing_the_playing_track(self):
+        host = MagicMock()
+        host._focused_entity = MagicMock(return_value=({"browseId": "UC1"}, "artist"))
+        assert TrackActionsMixin._enqueue_focused_entity(host, "add_to_queue") is True
+        host._dispatch_entity_action.assert_not_called()
+        assert host.notify.call_args.kwargs.get("severity") == "warning"
+
+    def test_add_key_stops_at_a_focused_album(self):
+        host = MagicMock()
+        host._enqueue_focused_entity = MagicMock(return_value=True)
+        TrackActionsMixin._add_focused_to_queue(host)
+        host._enqueue_focused_entity.assert_called_once_with("add_to_queue")
+        host._resolve_action_track.assert_not_called()
+        host._enqueue_track.assert_not_called()
+
+    def test_play_next_key_stops_at_a_focused_album(self):
+        host = MagicMock()
+        host._enqueue_focused_entity = MagicMock(return_value=True)
+        TrackActionsMixin._play_focused_next(host)
+        host._enqueue_focused_entity.assert_called_once_with("play_next")
+        host._play_track_next.assert_not_called()

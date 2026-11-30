@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Hashable
-from typing import Any
+from typing import Any, cast
 
 from ytm_player.app._base import YTMHostBase
 from ytm_player.app._ownership import (
@@ -110,8 +110,46 @@ class TrackActionsMixin(YTMHostBase):
         self._refresh_queue_page()
         self.notify(f"Playing next: {track.get('title') or 'track'}", timeout=2, markup=False)
 
+    def _focused_entity(self) -> tuple[dict, str] | None:
+        """The album or artist row the current page has focused, if any.
+
+        Pages that list albums or artists outside a TrackTable (the Search
+        page's panels) expose ``focused_entity()``; other pages don't.
+        """
+        page = self._get_current_page()
+        getter = getattr(page, "focused_entity", None)
+        if not callable(getter):
+            return None
+        return cast("tuple[dict, str] | None", getter())
+
+    def _enqueue_focused_entity(self, action_id: str) -> bool:
+        """Run *action_id* on a focused album row. True if a row was focused.
+
+        Uses the same path as the right-click menu. An artist row, or a
+        panel with no row highlighted, gets a warning rather than falling
+        back to the playing track, which would re-queue a song the user
+        didn't point at.
+        """
+        entity = self._focused_entity()
+        if entity is None:
+            return False
+        item, item_type = entity
+        if not item:
+            self.notify(f"No {item_type} selected.", severity="warning", timeout=2)
+        elif item_type == "album":
+            self.run_worker(self._dispatch_entity_action(action_id, item, item_type))
+        else:
+            self.notify(
+                "Artists can't be queued \u2014 open one to see its albums.",
+                severity="warning",
+                timeout=2,
+            )
+        return True
+
     def _add_focused_to_queue(self) -> None:
         """Enqueue the focused (or playing) track — the app-level Add-to-Queue key."""
+        if self._enqueue_focused_entity("add_to_queue"):
+            return
         track = self._resolve_action_track()
         if not track:
             self.notify("No track selected.", severity="warning", timeout=2)
@@ -120,6 +158,8 @@ class TrackActionsMixin(YTMHostBase):
 
     def _play_focused_next(self) -> None:
         """Play the focused (or playing) track next — the app-level Play-Next key."""
+        if self._enqueue_focused_entity("play_next"):
+            return
         track = self._resolve_action_track()
         if not track:
             self.notify("No track selected.", severity="warning", timeout=2)

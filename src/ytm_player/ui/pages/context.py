@@ -40,6 +40,87 @@ def _load_failure_message(context_type: str) -> str:
     )
 
 
+# First batch size for progressive playlist / artist-songs loading.
+FIRST_BATCH = 300
+
+
+async def expand_artist_discography(ytmusic: Any, data: dict[str, Any]) -> None:
+    """Swap get_artist's 10-item albums/singles previews for the full lists.
+
+    get_artist returns only the first page of each section; a section
+    that carries ``browseId`` + ``params`` has a "see all" page (#138).
+    Sections without them, and fetches that come back empty, keep the
+    preview. Shared by the artist context page and the search page.
+    """
+    sections = [
+        s
+        for s in (data.get("albums"), data.get("singles"))
+        if isinstance(s, dict) and s.get("browseId") and s.get("params")
+    ]
+    if not sections:
+        return
+    full_lists = await asyncio.gather(
+        *(ytmusic.get_artist_albums(s["browseId"], s["params"]) for s in sections)
+    )
+    for section, full in zip(sections, full_lists):
+        if full:
+            section["results"] = full
+
+
+async def load_full_artist_songs(
+    ytmusic: Any, browse_id: str, table: TrackTable, first_batch: int = FIRST_BATCH
+) -> None:
+    """Fetch an artist's full songs playlist and swap it into *table*.
+
+    get_artist truncates the artist's songs to ~5 (#55); the full list
+    lives at the songs section's ``browseId`` as a regular playlist. Loads
+    the first batch into the table, then chains ``get_playlist_remaining``
+    to append anything beyond it, so artists with more than *first_batch*
+    songs aren't silently truncated.
+
+    Silent on failure — if the fetch errors or the playlist is empty,
+    leave the existing (truncated) list in place and log a debug message.
+    Shared by the artist context page and the search page.
+    """
+    try:
+        data = await ytmusic.get_playlist(browse_id, limit=first_batch)
+    except Exception:
+        logger.debug("Failed to fetch full artist songs for %s", browse_id, exc_info=True)
+        return
+    raw_tracks = data.get("tracks", []) if isinstance(data, dict) else []
+    if not raw_tracks:
+        return
+    full_tracks = normalize_tracks(raw_tracks)
+    if not full_tracks:
+        return
+    try:
+        table.load_tracks(full_tracks)
+    except Exception:
+        logger.debug("Failed to swap artist songs table contents", exc_info=True)
+        return
+
+    # Chain remaining tracks if the playlist exceeds the first batch.
+    # If trackCount isn't exposed, fall back to attempting the call and
+    # treating empty/error as "nothing more to fetch".
+    total_count = data.get("trackCount") if isinstance(data, dict) else None
+    if total_count is not None and total_count <= len(raw_tracks):
+        return
+    try:
+        remaining = await ytmusic.get_playlist_remaining(browse_id, len(raw_tracks))
+    except Exception:
+        logger.debug("Failed to fetch remaining artist songs for %s", browse_id, exc_info=True)
+        return
+    if not remaining:
+        return
+    remaining_tracks = normalize_tracks(remaining)
+    if not remaining_tracks:
+        return
+    try:
+        table.append_tracks(remaining_tracks)
+    except Exception:
+        logger.debug("Failed to append remaining artist songs", exc_info=True)
+
+
 class _ArtistAlbumList(DataTable):
     """Lightweight DataTable for artist album/single listings."""
 
@@ -227,30 +308,9 @@ class ContextPage(TrackFilterHost, Widget):
         )
 
     # First batch size for progressive playlist loading.
-    _FIRST_BATCH = 300
+    _FIRST_BATCH = FIRST_BATCH
 
-    @staticmethod
-    async def _expand_artist_discography(ytmusic: Any, data: dict[str, Any]) -> None:
-        """Swap get_artist's 10-item albums/singles previews for the full lists.
-
-        get_artist returns only the first page of each section; a section
-        that carries ``browseId`` + ``params`` has a "see all" page (#138).
-        Sections without them, and fetches that come back empty, keep the
-        preview.
-        """
-        sections = [
-            s
-            for s in (data.get("albums"), data.get("singles"))
-            if isinstance(s, dict) and s.get("browseId") and s.get("params")
-        ]
-        if not sections:
-            return
-        full_lists = await asyncio.gather(
-            *(ytmusic.get_artist_albums(s["browseId"], s["params"]) for s in sections)
-        )
-        for section, full in zip(sections, full_lists):
-            if full:
-                section["results"] = full
+    _expand_artist_discography = staticmethod(expand_artist_discography)
 
     async def _fetch_data(self) -> dict[str, Any]:
         """Fetch data from ytmusic based on context_type.
@@ -440,52 +500,10 @@ class ContextPage(TrackFilterHost, Widget):
     async def _fetch_full_artist_songs(self, browse_id: str, table: TrackTable) -> None:
         """Background-fetch the full artist songs playlist and swap into the table.
 
-        Loads the first batch (limit=_FIRST_BATCH) into the table, then chains
-        ``get_playlist_remaining`` to append anything beyond that — mirrors the
-        playlist progressive-load pattern in ``_fetch_remaining_tracks`` so
-        artists with > _FIRST_BATCH top songs aren't silently truncated.
-
-        Silent on failure — if the fetch errors or the playlist is empty,
-        leave the existing (truncated) list in place and log a debug message.
+        See ``load_full_artist_songs``.
         """
         ytmusic = self.app.ytmusic  # type: ignore[attr-defined]
-        try:
-            data = await ytmusic.get_playlist(browse_id, limit=self._FIRST_BATCH)
-        except Exception:
-            logger.debug("Failed to fetch full artist songs for %s", browse_id, exc_info=True)
-            return
-        raw_tracks = data.get("tracks", []) if isinstance(data, dict) else []
-        if not raw_tracks:
-            return
-        full_tracks = normalize_tracks(raw_tracks)
-        if not full_tracks:
-            return
-        try:
-            table.load_tracks(full_tracks)
-        except Exception:
-            logger.debug("Failed to swap artist songs table contents", exc_info=True)
-            return
-
-        # Chain remaining tracks if the playlist exceeds the first batch.
-        # If trackCount isn't exposed, fall back to attempting the call and
-        # treating empty/error as "nothing more to fetch".
-        total_count = data.get("trackCount") if isinstance(data, dict) else None
-        if total_count is not None and total_count <= len(raw_tracks):
-            return
-        try:
-            remaining = await ytmusic.get_playlist_remaining(browse_id, len(raw_tracks))
-        except Exception:
-            logger.debug("Failed to fetch remaining artist songs for %s", browse_id, exc_info=True)
-            return
-        if not remaining:
-            return
-        remaining_tracks = normalize_tracks(remaining)
-        if not remaining_tracks:
-            return
-        try:
-            table.append_tracks(remaining_tracks)
-        except Exception:
-            logger.debug("Failed to append remaining artist songs", exc_info=True)
+        await load_full_artist_songs(ytmusic, browse_id, table, self._FIRST_BATCH)
 
     def _build_artist(self, container: Vertical) -> None:
         data = self._data
