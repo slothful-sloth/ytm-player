@@ -59,8 +59,6 @@ class _Host(TrackActionsMixin, PlaybackMixin, NavigationMixin, App[None]):
         self._forward_stack = []
         self._page_state_cache = {}
         self._active_library_playlist_id = None
-        self._sidebar_per_page = {}
-        self._sidebar_default = True
         self._lyrics_sidebar_open = False
         self._context_seq = 0
         self._active_pane = "content"
@@ -76,9 +74,6 @@ class _Host(TrackActionsMixin, PlaybackMixin, NavigationMixin, App[None]):
     def compose(self) -> ComposeResult:
         yield Container(id="main-content")
 
-    def _apply_playlist_sidebar(self, visible: bool) -> None:
-        pass
-
     def _apply_lyrics_sidebar(self, visible: bool) -> None:
         pass
 
@@ -88,23 +83,15 @@ class _Host(TrackActionsMixin, PlaybackMixin, NavigationMixin, App[None]):
 
 
 async def _play_all(app: _Host) -> None:
-    """Sidebar playlist menu -> Play all (app/_track_actions.py)."""
+    """Playlist menu (Library's Playlists tab) -> Play all (app/_track_actions.py)."""
     app.ytmusic.get_playlist = AsyncMock(
         return_value={"tracks": [_raw(f"T{i}") for i in range(6)], "trackCount": 6}
     )
     worker = app.run_worker(
         app._play_entity_and_navigate(
-            "play_all", {"playlistId": "PL", "title": "Mix"}, "playlist", sidebar=True
+            "play_all", {"playlistId": "PL", "title": "Mix"}, "playlist", remember_playlist=True
         )
     )
-    await worker.wait()
-
-
-async def _discovery_mix(app: _Host) -> None:
-    """Discovery mix (app/_playback.py), reached through the same navigation."""
-    app.ytmusic.get_discovery_mix = AsyncMock(return_value=([_track("S0")], "history"))
-    app.ytmusic.get_radio = AsyncMock(return_value=[_track(f"T{i}") for i in range(1, 6)])
-    worker = app.run_worker(app._start_discovery_mix())
     await worker.wait()
 
 
@@ -119,11 +106,10 @@ async def _select_queue_row(pilot: Any, app: _Host, row: int) -> None:
     await pilot.pause()
 
 
-@pytest.mark.parametrize("start", [_play_all, _discovery_mix], ids=["play-all", "discovery-mix"])
-async def test_queue_page_opened_by_a_request_still_plays_selected_rows_after_next(start):
+async def test_queue_page_opened_by_a_request_still_plays_selected_rows_after_next():
     app = _Host()
     async with app.run_test(size=(120, 40)) as pilot:
-        await start(app)
+        await _play_all(app)
         await pilot.pause()
         assert app.current_page_name == "queue"
         assert isinstance(app._get_current_page(), QueuePage)

@@ -62,7 +62,7 @@ class QueueManager:
 
         # Stable ID of the collection (playlist/album/artist) the queue
         # was populated from, or None for ephemeral queues (search,
-        # discovery roulette, single-track radio).  Used by the
+        # single-track radio).  Used by the
         # per-collection shuffle memory feature — see ShufflePreferences.
         self._current_context_id: str | None = None
 

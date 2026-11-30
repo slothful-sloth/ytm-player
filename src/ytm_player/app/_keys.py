@@ -10,26 +10,10 @@ from ytm_player.app._base import YTMHostBase
 from ytm_player.config import Action, MatchResult
 from ytm_player.ui.playback_bar import PlaybackBar
 from ytm_player.ui.sidebars.lyrics_sidebar import LyricsSidebar
-from ytm_player.ui.sidebars.playlist_sidebar import PlaylistSidebar
 
 logger = logging.getLogger(__name__)
 
 _MAX_KEY_COUNT = 1000
-
-# Actions the Playlists sidebar can handle when it holds keyboard focus
-# (see PlaylistSidebar.handle_sidebar_action).
-_SIDEBAR_PANE_ACTIONS = frozenset(
-    {
-        Action.MOVE_DOWN,
-        Action.MOVE_UP,
-        Action.PAGE_DOWN,
-        Action.PAGE_UP,
-        Action.GO_TOP,
-        Action.GO_BOTTOM,
-        Action.SELECT,
-        Action.FILTER,
-    }
-)
 
 # Actions the lyrics pane can handle when it holds keyboard focus
 # (see LyricsSidebar.handle_action — scroll only, no select/filter).
@@ -259,8 +243,6 @@ class KeyHandlingMixin(YTMHostBase):
                 await self.navigate_to("queue")
             case Action.LYRICS:
                 self._toggle_lyrics_sidebar()
-            case Action.TOGGLE_SIDEBAR:
-                self._toggle_playlist_sidebar()
             case Action.TOGGLE_TRANSLITERATION:
                 try:
                     self.query_one("#lyrics-sidebar", LyricsSidebar).toggle_transliteration()
@@ -304,10 +286,6 @@ class KeyHandlingMixin(YTMHostBase):
             # -- Add to playlist (quick shortcut for current track) --
             case Action.ADD_TO_PLAYLIST:
                 await self._open_add_to_playlist()
-
-            # -- Discovery roulette: random mix from one of seven sources --
-            case Action.DISCOVERY_MIX:
-                self.run_worker(self._start_discovery_mix(), group="discovery-mix", exclusive=True)
 
             # -- Track actions (opens popup, handles result) --
             case Action.TRACK_ACTIONS:
@@ -378,11 +356,10 @@ class KeyHandlingMixin(YTMHostBase):
     async def _route_navigation_action(self, action: Action, count: int) -> None:
         """Route a movement/select/filter action to the active pane.
 
-        When a sidebar pane holds keyboard focus, the relevant subset of
-        actions drives that sidebar's widget; everything else (and the
-        default ``content`` pane) falls through to the current page's
-        ``handle_action``. This is what makes ``j``/``k``/``Enter``/``/``
-        actually operate the Playlists or lyrics pane after ``Ctrl+w``
+        When the lyrics pane holds keyboard focus, its scrolling actions
+        drive it; everything else (and the default ``content`` pane) falls
+        through to the current page's ``handle_action``. This is what makes
+        ``j``/``k`` actually scroll the lyrics pane after ``Ctrl+w``
         focuses it — a bare ``.focus()`` is not enough because ``on_key``
         intercepts every keystroke before Textual's focus chain runs.
 
@@ -392,15 +369,7 @@ class KeyHandlingMixin(YTMHostBase):
         or a mouse click.
         """
         pane = self._current_pane()
-        if pane == "playlists" and action in _SIDEBAR_PANE_ACTIONS:
-            try:
-                sidebar = self.query_one("#playlist-sidebar", PlaylistSidebar)
-            except Exception:
-                sidebar = None
-            if sidebar is not None:
-                sidebar.handle_sidebar_action(action, count)
-                return
-        elif pane == "lyrics" and action in _LYRICS_PANE_ACTIONS:
+        if pane == "lyrics" and action in _LYRICS_PANE_ACTIONS:
             try:
                 lyrics = self.query_one("#lyrics-sidebar", LyricsSidebar)
             except Exception:

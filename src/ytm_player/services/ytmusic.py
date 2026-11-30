@@ -211,7 +211,6 @@ class YTMusicService:
         self._inflight = 0
         self._no_inflight = asyncio.Event()
         self._no_inflight.set()
-        self._last_discovery_source: int = 0
         self._last_chart_shelf: int = 0
         # videoId -> server-assigned setVideoId from the most recent successful
         # add_playlist_items() call. Lets callers stamp freshly-added rows with
@@ -433,6 +432,15 @@ class YTMusicService:
             return result if isinstance(result, list) else None
         except Exception:
             logger.exception("get_all_library_albums failed")
+            return None
+
+    async def get_all_library_playlists(self) -> list[dict[str, Any]] | None:
+        """Return every library playlist, or ``None`` when the fetch fails."""
+        try:
+            result = await self._call(self.client.get_library_playlists, limit=None)
+            return result if isinstance(result, list) else None
+        except Exception:
+            logger.exception("get_all_library_playlists failed")
             return None
 
     async def get_library_song_artists(self) -> list[dict[str, Any]] | None:
@@ -815,137 +823,10 @@ class YTMusicService:
                     pool.append(track)
 
         # Single-seed callers (e.g., "Start Radio on this track") expect the seed
-        # track to lead. Only shuffle when there are multiple seeds (refill, discovery).
+        # track to lead. Only shuffle when there are multiple seeds (queue refill).
         if len(video_ids) > 1:
             random.shuffle(pool)
         return normalize_tracks(pool[:limit])
-
-    async def get_discovery_mix(self) -> tuple[list[dict], str]:
-        """Select seed tracks from one of six sources for discovery playback.
-
-        Round-robins through sources so each press of D cycles to the
-        next source.  On failure, skips to the next in sequence.
-        Returns (seed_tracks, label).  Returns ([], "") if all fail.
-        """
-        import random
-
-        total = 6
-        start = (self._last_discovery_source % total) + 1
-        sources = [(start + i - 1) % total + 1 for i in range(total)]
-
-        async def _charts_mix() -> tuple[list[dict], str]:
-            from ytm_player.config.settings import get_settings
-
-            region = get_settings().ui.region
-            charts = await self._call(self.client.get_charts, country=region)
-            shelves: list[dict] = []
-            for key in ("daily", "weekly", "videos"):
-                arr = charts.get(key)
-                if isinstance(arr, list):
-                    shelves.extend(s for s in arr if isinstance(s, dict))
-            if not shelves:
-                return [], ""
-            idx = (self._last_chart_shelf + 1) % len(shelves)
-            self._last_chart_shelf = idx
-            shelf = shelves[idx]
-            playlist_id = shelf.get("playlistId", "")
-            from ytm_player.utils.formatting import clean_shelf_title
-
-            shelf_title = clean_shelf_title(shelf.get("title", "Charts"))
-            if not playlist_id:
-                return [], ""
-            tracks = await self.get_chart_shelf_tracks(playlist_id)
-            playable = [
-                t for t in tracks if isinstance(t, dict) and (t.get("videoId") or t.get("video_id"))
-            ]
-            if not playable:
-                return [], ""
-            sampled = random.sample(playable, min(3, len(playable)))
-            return sampled, f"{region} {shelf_title}"
-
-        async def _trending_mix() -> tuple[list[dict], str]:
-            result = await self._call(self.client.get_explore)
-            playlist_id = result.get("trending", {}).get("playlist")
-            if not playlist_id:
-                return [], ""
-            wl = await self._call(
-                self.client.get_watch_playlist, playlistId=playlist_id, shuffle=True
-            )
-            items = wl.get("tracks", []) if isinstance(wl, dict) else []
-            playable = [t for t in items if isinstance(t, dict) and t.get("videoId")]
-            if not playable:
-                return [], ""
-            sampled = random.sample(playable, min(3, len(playable)))
-            return sampled, "Trending"
-
-        async def _home_mix() -> tuple[list[dict], str]:
-            shelves = await self._call(self.client.get_home, limit=3)
-            all_playable: list[dict] = []
-            for shelf in shelves:
-                items = shelf.get("contents", []) if isinstance(shelf, dict) else []
-                all_playable.extend(i for i in items if isinstance(i, dict) and i.get("videoId"))
-            if not all_playable:
-                return [], ""
-            sampled = random.sample(all_playable, min(3, len(all_playable)))
-            return sampled, "For You"
-
-        async def _liked_songs_mix() -> tuple[list[dict], str]:
-            liked = await self._call(self.client.get_liked_songs, limit=50)
-            items = liked.get("tracks", []) if isinstance(liked, dict) else []
-            playable = [t for t in items if isinstance(t, dict) and t.get("videoId")]
-            if not playable:
-                return [], ""
-            sampled = random.sample(playable, min(3, len(playable)))
-            return sampled, "Your Liked Songs"
-
-        async def _artist_mix() -> tuple[list[dict], str]:
-            artists = await self._call(self.client.get_library_artists, limit=25)
-            if not artists:
-                return [], ""
-            artist = random.choice(artists)
-            channel_id = artist.get("browseId", "")
-            if not channel_id:
-                return [], ""
-            artist_data = await self._call(self.client.get_artist, channel_id)
-            songs = artist_data.get("songs", {})
-            results = songs.get("results", []) if isinstance(songs, dict) else []
-            playable = [t for t in results if isinstance(t, dict) and t.get("videoId")]
-            if not playable:
-                return [], ""
-            sampled = random.sample(playable, min(3, len(playable)))
-            artist_name = artist.get("artist", "Artist")
-            return sampled, f"Artist: {artist_name}"
-
-        async def _history_mix() -> tuple[list[dict], str]:
-            history = await self._call(self.client.get_history)
-            if not history:
-                return [], ""
-            playable = [t for t in history if isinstance(t, dict) and t.get("videoId")]
-            if not playable:
-                return [], ""
-            recent = playable[:20]
-            sampled = random.sample(recent, min(3, len(recent)))
-            return sampled, "Recently Played"
-
-        _source_fns: dict[int, Any] = {
-            1: _charts_mix,
-            2: _trending_mix,
-            3: _home_mix,
-            4: _liked_songs_mix,
-            5: _artist_mix,
-            6: _history_mix,
-        }
-
-        for source in sources:
-            try:
-                seeds, label = await _source_fns[source]()
-                if seeds:
-                    self._last_discovery_source = source
-                    return seeds, label
-            except Exception:
-                logger.exception("get_discovery_mix: source %d failed", source)
-
-        return [], ""
 
     async def get_playlist_radio(self, playlist_id: str) -> list[dict]:
         """Start a radio from a playlist via RDAMPL prefix."""

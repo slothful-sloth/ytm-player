@@ -12,10 +12,7 @@ from textual.widgets import Static
 
 
 class HeaderBar(Widget):
-    """Top bar with toggle buttons for playlist and lyrics sidebars."""
-
-    class TogglePlaylistSidebar(Message):
-        """Emitted when the playlist sidebar toggle is clicked."""
+    """Top bar with Back/Forward buttons and the lyrics sidebar toggle."""
 
     class ToggleLyricsSidebar(Message):
         """Emitted when the lyrics sidebar toggle is clicked."""
@@ -70,13 +67,11 @@ class HeaderBar(Widget):
     }
     """
 
-    is_playlist_on: reactive[bool] = reactive(False)
     is_lyrics_on: reactive[bool] = reactive(False)
     is_lyrics_dimmed: reactive[bool] = reactive(False)
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="header-inner"):
-            yield Static("\u2630 Playlists", id="toggle-playlist", classes="hb-toggle")
             yield Static("\u2190 Back", id="back-btn", classes="hb-toggle")
             yield Static("Forward \u2192", id="forward-btn", classes="hb-toggle")
             yield Static(id="header-spacer")
@@ -87,10 +82,7 @@ class HeaderBar(Widget):
         target = event.widget
         if target is None:
             return
-        if target.id == "toggle-playlist":
-            event.stop()
-            self.post_message(self.TogglePlaylistSidebar())
-        elif target.id == "toggle-lyrics":
+        if target.id == "toggle-lyrics":
             event.stop()
             self.post_message(self.ToggleLyricsSidebar())
         elif target.id == "back-btn":
@@ -101,17 +93,6 @@ class HeaderBar(Widget):
             self.post_message(self.ForwardRequested())
 
     # ── State updates ────────────────────────────────────────────────
-
-    def set_playlist_state(self, is_open: bool) -> None:
-        self.is_playlist_on = is_open
-        try:
-            btn = self.query_one("#toggle-playlist", Static)
-            if is_open:
-                btn.add_class("active")
-            else:
-                btn.remove_class("active")
-        except Exception:
-            pass
 
     def set_lyrics_state(self, is_open: bool) -> None:
         self.is_lyrics_on = is_open

@@ -123,7 +123,7 @@ class TrackActionsMixin(YTMHostBase):
         return cast("tuple[dict, str] | None", getter())
 
     def _enqueue_focused_entity(self, action_id: str) -> bool:
-        """Run *action_id* on a focused album row. True if a row was focused.
+        """Run *action_id* on a focused album or playlist row. True if a row was focused.
 
         Uses the same path as the right-click menu. An artist row, or a
         panel with no row highlighted, gets a warning rather than falling
@@ -136,7 +136,7 @@ class TrackActionsMixin(YTMHostBase):
         item, item_type = entity
         if not item:
             self.notify(f"No {item_type} selected.", severity="warning", timeout=2)
-        elif item_type == "album":
+        elif item_type in ("album", "playlist"):
             self.run_worker(self._dispatch_entity_action(action_id, item, item_type))
         else:
             self.notify(
@@ -276,6 +276,8 @@ class TrackActionsMixin(YTMHostBase):
         (a Queue page row); *from_queue* says the track came from that page
         even if no id could be read, so removal never guesses by video id.
         """
+        # Taken now, while the playlist the track was shown in is still open.
+        playlist_id = self._playlist_of_track(track)
 
         def _handle_action_result(action_id: str | None) -> None:
             """Callback when the user picks an action from the popup."""
@@ -346,8 +348,8 @@ class TrackActionsMixin(YTMHostBase):
                         self.notify("Link copied", timeout=2)
                     else:
                         self.notify(link, timeout=5, markup=False)
-            elif action_id == "remove_from_playlist":
-                self.run_worker(self._remove_track_from_playlist(track))
+            elif action_id == "remove_from_playlist" and playlist_id:
+                self.run_worker(self._remove_track_from_playlist(track, playlist_id))
 
         # Detect whether this track is currently in the queue so the popup
         # can swap "Add to Queue" for "Remove from Queue".
@@ -355,11 +357,8 @@ class TrackActionsMixin(YTMHostBase):
         in_queue = bool(track_vid) and any(
             t.get("video_id") == track_vid for t in self.queue.tracks
         )
-        # Detect whether we're viewing a playlist so "Remove from Playlist"
-        # can be offered.
-        in_playlist = self._current_page == "playlist" and bool(
-            self._current_page_kwargs.get("playlist_id")
-        )
+        # "Remove from Playlist" is offered for a row of the open playlist.
+        in_playlist = playlist_id is not None
         self.push_screen(
             ActionsPopup(track, item_type="track", in_queue=in_queue, in_playlist=in_playlist),
             _handle_action_result,
@@ -483,9 +482,8 @@ class TrackActionsMixin(YTMHostBase):
         except Exception:
             pass
 
-    async def _remove_track_from_playlist(self, track: dict) -> None:
-        """Remove *track* from the currently open playlist."""
-        playlist_id = self._current_page_kwargs.get("playlist_id", "")
+    async def _remove_track_from_playlist(self, track: dict, playlist_id: str) -> None:
+        """Remove *track* (a row of *playlist_id*) from that playlist."""
         if not playlist_id or not self.ytmusic:
             self.notify("No playlist context", severity="error", timeout=2)
             return
@@ -504,8 +502,6 @@ class TrackActionsMixin(YTMHostBase):
             return
 
         from ytm_player.services.ytmusic import mutation_failure_suffix
-        from ytm_player.ui.pages.playlist import PlaylistPage
-        from ytm_player.ui.sidebars.playlist_sidebar import LibraryPanel, PlaylistSidebar
         from ytm_player.utils.formatting import strip_vl_prefix
 
         result = await self.ytmusic.remove_playlist_items(
@@ -519,17 +515,14 @@ class TrackActionsMixin(YTMHostBase):
 
         self.notify("Track removed", timeout=2)
 
-        # Remove from the visible TrackTable and update counts.
+        # Remove from the open playlist's table and update the counts.
         try:
-            library = self.query_one(PlaylistPage)
-            table = library.query_one("#library-tracks", TrackTable)
-            removed = table.remove_track(video_id, set_video_id=set_video_id)
-            if removed:
-                library.update_track_count()
-            # Update sidebar count.
-            ps = self.query_one("#playlist-sidebar", PlaylistSidebar)
-            panel = ps.query_one("#ps-playlists", LibraryPanel)
-            panel.update_item_count(playlist_id, -1)
+            view = self._playlist_showing(playlist_id)
+            if view is not None:
+                table = view.query_one("#library-tracks", TrackTable)
+                if table.remove_track(video_id, set_video_id=set_video_id):
+                    view.update_track_count()
+            await self._change_playlist_count(playlist_id, -1)
         except Exception:
             logger.exception("Failed to update UI after track removal")
 
@@ -859,7 +852,7 @@ class TrackActionsMixin(YTMHostBase):
 
     @playback_request(Policy.FOREGROUND)
     async def _play_entity_and_navigate(
-        self, action_id: str, item: dict, item_type: str, *, sidebar: bool = False
+        self, action_id: str, item: dict, item_type: str, *, remember_playlist: bool = False
     ) -> None:
         """Own the whole popup action, including its post-play navigation."""
         previous = self.queue.current_track
@@ -869,7 +862,7 @@ class TrackActionsMixin(YTMHostBase):
             and self.queue.current_track is not None
             and self.queue.current_track is not previous
         ):
-            if sidebar:
+            if remember_playlist:
                 self._active_library_playlist_id = item.get("playlistId") or item.get("browseId")
             await self.navigate_to("queue")
 

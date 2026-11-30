@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 from textual.app import App, ComposeResult
 
 from ytm_player.services.library_cache import LibraryCache
-from ytm_player.ui.pages.library import ALBUMS, ARTISTS, RELEASES, LibraryPage
+from ytm_player.ui.pages.library import (
+    ALBUMS,
+    ARTISTS,
+    PLAYLISTS,
+    RELEASES,
+    LibraryPage,
+)
+from ytm_player.ui.pages.playlist import PlaylistView
 from ytm_player.ui.widgets.entity_panel import EntityPanel
 from ytm_player.ui.widgets.track_table import TrackTable
 
@@ -21,6 +29,7 @@ class _FakeYTMusic:
         self.release_artists = asyncio.Event()
         self.release_artists.set()
         self.album_calls: list[str] = []
+        self.playlist_calls: list[str] = []
         self.artists = [{"browseId": f"MPLAUC{i}", "artist": n} for i, n in enumerate(ARTIST_NAMES)]
         self.albums = [
             {
@@ -57,6 +66,34 @@ class _FakeYTMusic:
             },
         }
 
+    playlists = [
+        {"playlistId": "PLzeta", "title": "Zeta mix", "count": "12"},
+        {"playlistId": "PLalpha", "title": "Alpha tunes", "count": 3},
+        {"playlistId": "LM", "title": "Liked Music", "count": 900},
+    ]
+
+    async def get_all_library_playlists(self) -> list[dict[str, Any]]:
+        return [dict(p) for p in self.playlists]
+
+    async def get_playlist(self, playlist_id: str, **kwargs: Any) -> dict[str, Any]:
+        self.playlist_calls.append(playlist_id)
+        return {
+            "title": f"Playlist {playlist_id}",
+            "author": {"name": "Me"},
+            "privacy": "PRIVATE",
+            "trackCount": 2,
+            "tracks": [
+                {
+                    "videoId": f"p{n}",
+                    "setVideoId": f"S{n}",
+                    "title": f"Song {n}",
+                    "artists": [{"name": "Someone", "id": "UCx"}],
+                    "duration_seconds": 200 + n,
+                }
+                for n in range(2)
+            ],
+        }
+
     async def get_album(self, browse_id: str) -> dict[str, Any]:
         self.album_calls.append(browse_id)
         return {
@@ -80,6 +117,19 @@ class _Host(App):
         self.library_cache = LibraryCache(tmp_path / "library_cache.json")
         self.navigations: list[tuple[str, dict[str, Any]]] = []
         self._page_kwargs = page_kwargs or {}
+        # What PlaylistView and the Playlists tab read from the app.
+        self._active_library_playlist_id: str | None = None
+        self.shuffle_prefs = SimpleNamespace(get=lambda _pid: None)
+        self.player = None
+        self.queue = SimpleNamespace(current_track=None)
+        self.created = 0
+        self.menus: list[dict[str, Any]] = []
+
+    def _prompt_create_playlist(self) -> None:
+        self.created += 1
+
+    def _open_playlist_context_menu(self, item: dict[str, Any]) -> None:
+        self.menus.append(item)
 
     def get_css_variables(self) -> dict[str, str]:
         variables = super().get_css_variables()
@@ -220,19 +270,14 @@ async def test_albums_tab_lists_saved_albums_and_loads_songs(tmp_path):
         assert app.navigations == []  # a tab switch is not a navigation step
 
 
-async def test_other_tabs_open_their_pages(tmp_path):
+async def test_liked_and_recent_tabs_open_their_pages(tmp_path):
     app = _Host(tmp_path)
     async with app.run_test(size=(120, 30)) as pilot:
         await settle(pilot)
-        await pilot.click("#lib-tab-playlists")
         await pilot.click("#lib-tab-liked")
         await pilot.click("#lib-tab-recent")
         await settle(pilot)
-        assert [name for name, _ in app.navigations] == [
-            "playlist",
-            "liked_songs",
-            "recently_played",
-        ]
+        assert [name for name, _ in app.navigations] == ["liked_songs", "recently_played"]
 
 
 async def test_cached_list_shows_at_once_then_refreshes(tmp_path):
@@ -299,3 +344,114 @@ async def test_years_stay_whole_when_a_long_list_brings_a_scrollbar(tmp_path):
         ]
         assert lines
         assert all("2024" in line for line in lines), lines
+
+
+# ── Playlists tab ────────────────────────────────────────────────────
+
+
+async def _open_playlists_tab(app: _Host, pilot) -> EntityPanel:
+    await settle(pilot)
+    await pilot.click("#lib-tab-playlists")
+    await settle(pilot)
+    return app.query_one(f"#{PLAYLISTS}", EntityPanel)
+
+
+async def test_playlists_tab_lists_a_to_z_with_counts_and_toggles_to_recent(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        panel = await _open_playlists_tab(app, pilot)
+        # Liked Music has a tab of its own, so it isn't listed.
+        assert _titles(panel) == ["Alpha tunes", "Zeta mix"]
+        assert [str(panel.table.get_row_at(i)[1]) for i in range(2)] == ["3", "12"]
+
+        await pilot.click(f"#{PLAYLISTS}-sort-default")
+        await settle(pilot)
+        assert _titles(panel) == ["Zeta mix", "Alpha tunes"]  # YouTube Music's order
+
+
+async def test_enter_on_a_playlist_opens_it_and_moves_the_keyboard(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        await _open_playlists_tab(app, pilot)
+        await pilot.press("enter")
+        await settle(pilot)
+
+        view = app.query_one(PlaylistView)
+        assert app.ytmusic.playlist_calls == ["PLalpha"]
+        assert view.active_playlist_id == "PLalpha"
+        table = view.query_one(TrackTable)
+        assert table.row_count == 2
+        assert table.has_focus
+
+
+async def test_cursor_rest_opens_a_playlist_without_moving_the_keyboard(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        panel = await _open_playlists_tab(app, pilot)
+        await pilot.press("down")
+        await pilot.pause(0.7)
+        await settle(pilot)
+
+        assert app.ytmusic.playlist_calls[-1] == "PLzeta"
+        assert panel.table.has_focus
+
+
+async def test_the_tab_reopens_the_last_played_playlist(tmp_path):
+    app = _Host(tmp_path)
+    app._active_library_playlist_id = "PLzeta"
+    async with app.run_test(size=(120, 30)) as pilot:
+        panel = await _open_playlists_tab(app, pilot)
+        assert app.ytmusic.playlist_calls == ["PLzeta"]
+        highlighted = panel.highlighted_item()
+        assert highlighted is not None and highlighted["playlistId"] == "PLzeta"
+
+
+async def test_new_button_and_right_click_use_the_app_playlist_actions(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        panel = await _open_playlists_tab(app, pilot)
+        await pilot.click(f"#{PLAYLISTS}-action-new")
+        await settle(pilot)
+        assert app.created == 1
+
+        panel.post_message(EntityPanel.ItemRightClicked(panel.shown_items[0], PLAYLISTS))
+        await settle(pilot)
+        assert [m["playlistId"] for m in app.menus] == ["PLalpha"]
+
+
+async def test_navigation_state_reopens_the_open_playlist(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        await _open_playlists_tab(app, pilot)
+        await pilot.press("down", "enter")
+        await settle(pilot)
+        state = app.query_one(LibraryPage).get_nav_state()
+
+    assert state["tab"] == "playlists"
+    assert state["playlist_id"] == "PLzeta"
+
+    again = _Host(tmp_path, page_kwargs=state)
+    async with again.run_test(size=(120, 30)) as pilot:
+        await settle(pilot)
+        assert again.query_one(PlaylistView).active_playlist_id == "PLzeta"
+
+
+async def test_library_menu_on_another_page_returns_to_the_library_tab(tmp_path):
+    """Liked Songs and Recent show the same menu; it navigates back."""
+    from ytm_player.ui.widgets.library_tabs import LibraryTabs
+
+    class _MenuHost(_Host):
+        def compose(self) -> ComposeResult:
+            yield LibraryTabs("liked")
+
+    app = _MenuHost(tmp_path)
+    app._page_state_cache = {"library": {"tab": "artists", "seeds": {ARTISTS: 7}}}  # type: ignore[attr-defined]
+    async with app.run_test(size=(120, 10)) as pilot:
+        await pilot.click("#lib-tab-playlists")
+        await pilot.click("#lib-tab-recent")
+        await settle(pilot)
+
+    assert app.navigations == [
+        ("library", {"tab": "playlists", "seeds": {ARTISTS: 7}, "level": 1}),
+        ("recently_played", {}),
+    ]

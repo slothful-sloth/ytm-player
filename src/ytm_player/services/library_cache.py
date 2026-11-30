@@ -1,4 +1,4 @@
-"""The user's saved artists and albums, cached on disk for the Library page.
+"""The user's saved artists, albums and playlists, cached for the Library page.
 
 Fetching a whole library takes one request per page of results, which is
 slow for a large collection. The Library page shows the cached copy at once
@@ -20,7 +20,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("artists", "albums")
+KINDS = ("artists", "albums", "playlists")
 _SCHEMA_VERSION = 1
 _MAX_DISCOGRAPHIES = 50
 
@@ -62,7 +62,27 @@ def _slim_album(item: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-_SLIMMERS = {"artists": _slim_artist, "albums": _slim_album}
+def _slim_playlist(item: dict[str, Any]) -> dict[str, Any] | None:
+    playlist_id = item.get("playlistId") or item.get("browseId")
+    title = item.get("title")
+    # Liked Music ("LM") has a tab of its own.
+    if not playlist_id or not title or playlist_id in ("LM", "VLLM"):
+        return None
+    count = item.get("count")
+    return {
+        "playlistId": str(playlist_id),
+        "title": str(title),
+        "count": count if isinstance(count, int) else _int_or_none(count),
+        "category": "library_playlist",
+    }
+
+
+def _int_or_none(value: Any) -> int | None:
+    text = str(value or "").replace(",", "").split(" ")[0]
+    return int(text) if text.isdigit() else None
+
+
+_SLIMMERS = {"artists": _slim_artist, "albums": _slim_album, "playlists": _slim_playlist}
 
 
 def slim(kind: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -124,6 +144,22 @@ class LibraryCache:
         self._fresh.add(kind)
         await asyncio.to_thread(self._save, {k: list(v) for k, v in self._lists.items()})
         return list(items)
+
+    async def apply(
+        self, kind: str, change: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
+    ) -> list[dict[str, Any]] | None:
+        """Change the cached *kind* list in place (a playlist created, renamed,
+        removed or recounted) and save it, without fetching it again.
+
+        Returns the new list, or None when there is no cached list to change.
+        """
+        self._load_file()
+        current = self._lists.get(kind)
+        if current is None:
+            return None
+        self._lists[kind] = slim(kind, change([dict(i) for i in current]))
+        await asyncio.to_thread(self._save, {k: list(v) for k, v in self._lists.items()})
+        return list(self._lists[kind])
 
     def _load_file(self) -> None:
         if self._loaded_file:

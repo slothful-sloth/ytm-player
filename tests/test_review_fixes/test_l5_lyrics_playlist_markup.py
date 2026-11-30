@@ -1,6 +1,7 @@
-"""T6 (sidebars): outside text in the sidebars is shown as typed, never parsed as markup.
+"""T6: outside text in the lyrics sidebar and the playlist list is shown as typed.
 
-Playlist names and lyric lines come from YouTube Music, LRCLIB and other
+It is never parsed as markup. Playlist names and lyric lines come from
+YouTube Music, LRCLIB and other
 users. Parsed as Textual markup, a lowercase ``[tag]`` vanished, ``[/x]``
 raised ``MarkupError`` and ``[@click=app.quit]`` became a clickable action
 (clicking a lyric line is the seek gesture). Each test mounts the real
@@ -16,13 +17,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from textual.app import App, ComposeResult
 from textual.content import Content
-from textual.widgets import ListItem, Static
+from textual.widgets import Static
 from textual.widgets._toast import Toast
 
+from ytm_player.app import _playlists
+from ytm_player.app._playlists import PlaylistsMixin
 from ytm_player.config.settings import Settings
-from ytm_player.ui.sidebars import playlist_sidebar
 from ytm_player.ui.sidebars.lyrics_sidebar import LyricsSidebar, _LyricLine
-from ytm_player.ui.sidebars.playlist_sidebar import LibraryPanel, PlaylistSidebar
+from ytm_player.ui.widgets.entity_panel import EntityPanel
 from ytm_player.utils.transliteration import transliterate_line
 
 # Lowercase and uppercase tags: rich.markup.escape only escapes the lowercase
@@ -73,17 +75,13 @@ def _default_settings():
         yield
 
 
-# ── Playlist sidebar ─────────────────────────────────────────────────
+# ── Playlist list (the Library's Playlists tab) ─────────────────────
 
 
-def _row_texts(panel: LibraryPanel) -> list[Content]:
-    return [_shown(item.query_one(Static)) for item in panel.query(ListItem)]
-
-
-async def test_library_panel_rows_show_playlist_names_as_typed() -> None:
-    app = _Host(lambda: LibraryPanel("Playlists", id="ps-playlists"))
+async def test_playlist_rows_show_playlist_names_as_typed() -> None:
+    app = _Host(lambda: EntityPanel("Playlists", id="lib-playlists", columns=("title", "count")))
     async with app.run_test() as pilot:
-        panel = app.query_one(LibraryPanel)
+        panel = app.query_one(EntityPanel)
         panel.load_items(
             [
                 {"playlistId": "PL1", "title": LIVE, "count": 12},
@@ -93,29 +91,20 @@ async def test_library_panel_rows_show_playlist_names_as_typed() -> None:
         )
         await pilot.pause()
 
-        rows = _row_texts(panel)
-        assert [row.plain for row in rows] == [f"{LIVE} (12 tracks)", BAD_CLOSE, CLICK]
-        assert not any(_actions(row) for row in rows)
-
-
-async def test_library_panel_prepended_row_is_literal() -> None:
-    app = _Host(lambda: LibraryPanel("Playlists", id="ps-playlists"))
-    async with app.run_test() as pilot:
-        panel = app.query_one(LibraryPanel)
-        panel.load_items([])
-        panel.prepend_item({"playlistId": "PL9", "title": f"{BAD_CLOSE} {CLICK}"})
-        await pilot.pause()
-
-        rows = _row_texts(panel)
-        assert [row.plain for row in rows] == [f"{BAD_CLOSE} {CLICK}"]
-        assert not _actions(rows[0])
+        table = panel.table
+        rows = [table.get_row_at(i) for i in range(table.row_count)]
+        assert [(str(r[0]), str(r[1])) for r in rows] == [
+            (LIVE, "12"),
+            (BAD_CLOSE, ""),
+            (CLICK, ""),
+        ]
 
 
 async def test_copy_link_fallback_toast_shows_the_link_literally(monkeypatch) -> None:
-    monkeypatch.setattr(playlist_sidebar, "copy_to_clipboard", MagicMock(return_value=False))
+    monkeypatch.setattr(_playlists, "copy_to_clipboard", MagicMock(return_value=False))
     app = _Host(lambda: Static("host"))
     async with app.run_test(notifications=True) as pilot:
-        PlaylistSidebar().copy_item_link({"playlistId": "PL[/x]"})
+        PlaylistsMixin._copy_playlist_link(app, {"playlistId": "PL[/x]"})  # type: ignore[arg-type]
         await pilot.pause()
 
         toasts = list(app.screen.query(Toast))

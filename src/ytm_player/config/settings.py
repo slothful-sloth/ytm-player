@@ -105,7 +105,6 @@ class UISettings:
     theme: str = "ytm-dark"
     album_art: bool = True
     progress_style: str = "block"
-    sidebar_width: int = 30
     col_index: int = 4
     col_title: int = 0  # 0 = auto-fill (flexible)
     col_artist: int = 0
@@ -115,7 +114,6 @@ class UISettings:
     show_selection_info: bool = True
     home_shelves: int = 3
     region: str = "ZZ"  # ISO 3166-1 alpha-2 (or "ZZ" = Global) — used by Browse > Charts
-    sidebar_overflow: str = "truncate"  # "truncate" or "wrap"
     show_queue_source: bool = True
 
 

@@ -20,7 +20,7 @@ from ytm_player.services.queue import QueueManager
 from ytm_player.ui.pages.browse import BrowsePage, navigate_browse_item
 from ytm_player.ui.pages.context import ContextPage
 from ytm_player.ui.pages.liked_songs import LikedSongsPage
-from ytm_player.ui.pages.playlist import PlaylistPage
+from ytm_player.ui.pages.playlist import PlaylistView
 from ytm_player.ui.pages.recently_played import RecentlyPlayedPage
 from ytm_player.ui.pages.search import SearchPage
 from ytm_player.ui.widgets.track_table import TrackTable
@@ -237,7 +237,7 @@ async def test_liked_songs_selection_uses_unified_path(monkeypatch):
         (SearchPage, {"_songs_entity_id": "MPREalb"}, "MPREalb"),  # drilled-down album
         (BrowsePage, {}, None),  # charts table
         (ContextPage, {"context_id": "PLctx"}, "PLctx"),
-        (PlaylistPage, {"_active_playlist_id": "PLlib"}, "PLlib"),
+        (PlaylistView, {"_active_playlist_id": "PLlib"}, "PLlib"),
     ],
 )
 async def test_correct_sites_still_use_unified_path(page_cls, attrs, expected_entity, monkeypatch):

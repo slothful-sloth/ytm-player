@@ -6,7 +6,7 @@ names, the theme name and the version reported by PyPI all reach
 ``Song [/x]`` raised ``MarkupError`` while the toast rendered, and
 ``[@click=app.quit]x[/]`` became a clickable action.
 
-Every such notification in ``app/_track_actions.py``, ``app/_sidebar.py`` and
+Every such notification in ``app/_track_actions.py``, ``app/_playlists.py`` and
 ``app/_app.py`` is raised here through its real code path, then shown by a
 real Textual app and read back from the rendered toast.
 """
@@ -26,6 +26,7 @@ from textual.widgets._toast import Toast
 from tests.test_app.test_playback import _fresh_playback_host
 from ytm_player.app._app import YTMPlayerApp
 from ytm_player.app._playback import PlaybackMixin
+from ytm_player.app._playlists import PlaylistsMixin
 from ytm_player.app._sidebar import SidebarMixin
 from ytm_player.app._track_actions import TrackActionsMixin
 from ytm_player.services.queue import QueueManager
@@ -114,7 +115,7 @@ async def test_added_to_queue_toast_shows_the_title_as_typed(title):
 # ── Every sink, through its own code path ────────────────────────────
 
 
-class _Host(TrackActionsMixin, SidebarMixin, PlaybackMixin):
+class _Host(TrackActionsMixin, PlaylistsMixin, SidebarMixin, PlaybackMixin):
     pass
 
 
@@ -138,6 +139,10 @@ def _host() -> _Host:
     host._nav_idle.set()
     host._purge_playlist_nav_state = MagicMock()
     host._apply_playlist_edit_to_ui = AsyncMock()
+    host._open_playlist_view = MagicMock(return_value=None)
+    host._library_page = MagicMock(return_value=None)
+    host.library_cache = MagicMock()
+    host.library_cache.apply = AsyncMock()
     return host
 
 
@@ -222,17 +227,17 @@ async def _playlist_radio(host: _Host) -> None:
 
 async def _playlist_created(host: _Host) -> None:
     host.ytmusic.create_playlist = AsyncMock(return_value=("success", "PL"))
-    await host._create_sidebar_playlist(_HOSTILE)
+    await host._create_playlist(_HOSTILE)
 
 
 async def _playlist_updated(host: _Host) -> None:
     host.ytmusic.edit_playlist = AsyncMock(return_value="success")
-    await host._edit_sidebar_playlist({"playlistId": "PL"}, _HOSTILE, "", "PRIVATE")
+    await host._edit_playlist({"playlistId": "PL"}, _HOSTILE, "", "PRIVATE")
 
 
 async def _playlist_removed(host: _Host) -> None:
     host.ytmusic.delete_playlist = AsyncMock(return_value="success")
-    await host._delete_sidebar_playlist({"playlistId": "PL", "title": _HOSTILE})
+    await host._delete_playlist({"playlistId": "PL", "title": _HOSTILE})
 
 
 _Sink = Callable[[_Host], Awaitable[None]]
@@ -272,7 +277,7 @@ async def _assert_shown_as_typed(calls: list[Any], expected: int) -> None:
 @pytest.mark.parametrize(
     ("sink", "expected"), _MIXIN_SINKS, ids=[sink.__name__.lstrip("_") for sink, _ in _MIXIN_SINKS]
 )
-async def test_track_action_and_sidebar_toasts_show_outside_text_as_typed(sink, expected):
+async def test_track_action_and_playlist_toasts_show_outside_text_as_typed(sink, expected):
     host = _host()
 
     await sink(host)

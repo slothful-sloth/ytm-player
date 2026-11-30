@@ -34,7 +34,7 @@ from ytm_player.ui.pages.browse import (
 )
 from ytm_player.ui.pages.context import ContextPage
 from ytm_player.ui.pages.help import HelpPage
-from ytm_player.ui.pages.playlist import PlaylistPage
+from ytm_player.ui.pages.playlist import PlaylistView
 from ytm_player.ui.pages.queue import QueuePage
 from ytm_player.ui.pages.search import SearchPage, SearchResultPanel, SuggestionList
 from ytm_player.utils import formatting
@@ -166,7 +166,7 @@ async def test_search_copy_link_fallback_toast_is_literal(monkeypatch) -> None:
 
 
 async def test_library_header_shows_playlist_metadata_as_typed() -> None:
-    page = PlaylistPage(playlist_id="PL1", id="library")
+    page = PlaylistView(playlist_id="PL1", id="library")
     app = _Host(page)
     app.ytmusic.get_playlist = AsyncMock(
         return_value={

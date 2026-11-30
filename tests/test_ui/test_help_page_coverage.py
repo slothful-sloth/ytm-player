@@ -19,7 +19,6 @@ from ytm_player.ui.pages.help import ACTION_CATEGORIES, ACTION_DESCRIPTIONS
 # Add new exclusions sparingly — most actions SHOULD be documented.
 _EXCLUDED: set[Action] = {
     Action.QUIT,  # Not bindable from the help page; documented elsewhere.
-    Action.TOGGLE_SIDEBAR,  # Sidebar-internal, app-level toggle.
     Action.TOGGLE_ALBUM_ART,  # App-level layout toggle.
     Action.TOGGLE_TRANSLITERATION,  # Lyrics-sidebar-internal toggle.
 }

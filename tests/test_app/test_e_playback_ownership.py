@@ -711,9 +711,9 @@ async def test_old_resume_seek_cannot_clear_new_staging(seek_raises):
     assert (h._pending_resume_video_id, h._pending_resume_position) == ("B", 99)
 
 
-@pytest.mark.parametrize("source", ["search", "sidebar", "context"])
+@pytest.mark.parametrize("source", ["search", "playlists-tab", "context"])
 async def test_real_ui_wrapper_captures_before_worker_starts(source):
-    from ytm_player.app._sidebar import SidebarMixin
+    from ytm_player.app._playlists import PlaylistsMixin
     from ytm_player.ui.pages.context import ContextPage
     from ytm_player.ui.pages.search import SearchPage
 
@@ -731,8 +731,8 @@ async def test_real_ui_wrapper_captures_before_worker_starts(source):
         event = SimpleNamespace(item_data=album, panel_id="albums-panel")
         SearchPage.on_search_result_panel_item_right_clicked(page, event)
         h.push_screen.call_args.args[1]("play_all")
-    elif source == "sidebar":
-        SidebarMixin._open_playlist_context_menu(h, item)
+    elif source == "playlists-tab":
+        PlaylistsMixin._open_playlist_context_menu(h, item)
         h.push_screen.call_args.args[1]("play_all")
     else:
         page = SimpleNamespace(app=h, _data=item, context_id="PL")
@@ -741,48 +741,6 @@ async def test_real_ui_wrapper_captures_before_worker_starts(source):
     await MPRISMixin._mpris_stop(h)
     await pending[0]
     assert h.ytmusic.mock_calls == []
-    h.navigate_to.assert_not_awaited()
-
-
-async def test_stale_sidebar_load_cannot_change_active_playlist_or_navigate():
-    from ytm_player.app._sidebar import SidebarMixin
-
-    h = collection_host()
-    h.navigate_to = AsyncMock()
-    h._active_library_playlist_id = "CURRENT"
-
-    async def replace_while_fetching(*args, **kwargs):
-        h.queue.clear()
-        h.queue.add(track("B"))
-        h.queue.jump_to(0)
-        return {"tracks": [{"videoId": "A", "title": "A"}]}
-
-    h.ytmusic.get_playlist = AsyncMock(side_effect=replace_while_fetching)
-    message = SimpleNamespace(item_data={"playlistId": "OLD", "title": "Old"})
-    await SidebarMixin.on_playlist_sidebar_playlist_double_clicked(h, message)
-    assert h._active_library_playlist_id == "CURRENT"
-    h.navigate_to.assert_not_awaited()
-
-
-async def test_sidebar_playlist_double_click_plays_without_leaving_library():
-    from ytm_player.app._sidebar import SidebarMixin
-
-    h = collection_host()
-    h.navigate_to = AsyncMock()
-    h.ytmusic.get_playlist = AsyncMock(
-        return_value={"tracks": [{"videoId": "A", "title": "A"}], "trackCount": 1}
-    )
-    message = SimpleNamespace(item_data={"playlistId": "PL", "title": "Playlist"})
-
-    # The sidebar emits Selected on the first click, then DoubleClicked.
-    await SidebarMixin.on_playlist_sidebar_playlist_selected(h, message)
-    h.navigate_to.assert_awaited_once_with("playlist", playlist_id="PL")
-    h.navigate_to.reset_mock()
-    await SidebarMixin.on_playlist_sidebar_playlist_double_clicked(h, message)
-
-    h.player.play.assert_awaited_once()
-    assert h.queue.current_track["video_id"] == "A"
-    assert h._active_library_playlist_id == "PL"
     h.navigate_to.assert_not_awaited()
 
 
@@ -796,11 +754,9 @@ async def test_sidebar_playlist_double_click_plays_without_leaving_library():
         (True, False, "ABC"),
     ],
 )
-async def test_playlist_double_click_starts_at_front_of_effective_play_order(
+async def test_playing_a_playlist_starts_at_front_of_effective_play_order(
     monkeypatch, global_shuffle, saved_shuffle, expected_order
 ):
-    from ytm_player.app._sidebar import SidebarMixin
-
     # Deterministic shuffle: prove the source's first song is not pinned, and
     # playback starts at shuffled position zero rather than skipping a prefix.
     monkeypatch.setattr("ytm_player.services.queue.random.shuffle", lambda items: items.reverse())
@@ -816,9 +772,7 @@ async def test_playlist_double_click_starts_at_front_of_effective_play_order(
             "trackCount": 3,
         }
     )
-    message = SimpleNamespace(item_data={"playlistId": "PL", "title": "Playlist"})
-
-    await SidebarMixin.on_playlist_sidebar_playlist_double_clicked(h, message)
+    await h._play_playlist("PL", "Playlist", order="recently_added")
 
     assert h.player.play.await_args.args[1]["video_id"] == expected_order[0]
     assert h.queue.current_index == 0

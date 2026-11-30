@@ -1,12 +1,13 @@
-"""Library page: browse saved artists and albums in two side-by-side panels.
+"""Library page: browse saved artists, albums and playlists in two panels.
 
-A menu at the top switches between the Library's sections. Artists and
-Albums are built here; Playlists, Liked Songs and Recent open their own
-pages for now, and Subs is not built yet.
+A menu at the top (``LibraryTabs``) switches between the Library's
+sections. Artists, Albums and Playlists are tabs of this page; Liked Songs
+and Recent are pages of their own that show the same menu.
 
 Artists tab, level 1:  Artists | Albums for the highlighted artist
 Artists tab, level 2:  Albums for that artist | Songs of the opened album
 Albums tab:            Saved albums | Songs of the highlighted album
+Playlists tab:         Playlists | The highlighted playlist (PlaylistView)
 
 Opening an album from level 1 is a navigation step, so Back returns to
 level 1 with its lists, sort orders and cursors as they were. Moving the
@@ -22,15 +23,16 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.events import Click
 from textual.timer import Timer
 from textual.widget import Widget
-from textual.widgets import DataTable, Label, Static
+from textual.widgets import DataTable, Label
 
 from ytm_player.config.keymap import Action
 from ytm_player.services.library_cache import artist_id
 from ytm_player.ui.pages.context import artist_releases, expand_artist_discography
-from ytm_player.ui.widgets.entity_panel import EntityPanel, EntityTable
+from ytm_player.ui.pages.playlist import PlaylistView
+from ytm_player.ui.widgets.entity_panel import EntityPanel, EntityTable, item_key
+from ytm_player.ui.widgets.library_tabs import LIBRARY_PAGE_TABS, LibraryTabs
 from ytm_player.ui.widgets.track_table import TrackTable
 from ytm_player.utils.bidi import isolate_bidi
 from ytm_player.utils.formatting import normalize_tracks
@@ -44,69 +46,44 @@ ARTISTS = "lib-artists"
 RELEASES = "lib-releases"
 ALBUMS = "lib-albums"
 SONGS = "lib-songs-panel"
+PLAYLISTS = "lib-playlists"
+PLAYLIST_VIEW = "lib-playlist-view"
 
 # Panel id -> the item type ActionsPopup and the entity actions expect.
-_PANEL_ITEM_TYPES: dict[str, str] = {ARTISTS: "artist", RELEASES: "album", ALBUMS: "album"}
-
-# Menu entries: (key, label). Keys in _TAB_PAGES open another page.
-TABS: tuple[tuple[str, str], ...] = (
-    ("artists", "Artists"),
-    ("albums", "Albums"),
-    ("playlists", "Playlists"),
-    ("subs", "Subs"),
-    ("liked", "Liked Songs"),
-    ("recent", "Recent"),
-)
-_TAB_PAGES: dict[str, str] = {
-    "playlists": "playlist",
-    "liked": "liked_songs",
-    "recent": "recently_played",
+_PANEL_ITEM_TYPES: dict[str, str] = {
+    ARTISTS: "artist",
+    RELEASES: "album",
+    ALBUMS: "album",
+    PLAYLISTS: "playlist",
 }
 
-_LIST_KINDS: dict[str, str] = {ARTISTS: "artists", ALBUMS: "albums"}
+# Each tab's own list (left panel) and the cache it is kept in.
+_TAB_LISTS: dict[str, str] = {"artists": ARTISTS, "albums": ALBUMS, "playlists": PLAYLISTS}
+_LIST_KINDS: dict[str, str] = {ARTISTS: "artists", ALBUMS: "albums", PLAYLISTS: "playlists"}
 _EMPTY_TEXT: dict[str, str] = {
     "artists": "No artists in your library yet.",
     "albums": "No saved albums yet.",
+    "playlists": "No playlists yet. Use + New to create one.",
 }
+_ALL_PANELS = (ARTISTS, RELEASES, ALBUMS, SONGS, PLAYLISTS, PLAYLIST_VIEW)
 
 
 def _layout(tab: str, level: int) -> tuple[str, str]:
     """The two panels shown, left then right."""
     if tab == "albums":
         return ALBUMS, SONGS
+    if tab == "playlists":
+        return PLAYLISTS, PLAYLIST_VIEW
     return (RELEASES, SONGS) if level == 2 else (ARTISTS, RELEASES)
 
 
 class LibraryPage(Widget):
-    """Two-panel browser for the user's saved artists and albums."""
+    """Two-panel browser for the user's saved artists, albums and playlists."""
 
     DEFAULT_CSS = """
     LibraryPage {
         height: 1fr;
         width: 1fr;
-    }
-    #library-tabs {
-        height: 1;
-        padding: 0 1;
-        margin: 0 0 1 0;
-    }
-    .lib-tab {
-        width: auto;
-        height: 1;
-        padding: 0 1;
-        margin: 0 1 0 0;
-        color: $text-muted;
-    }
-    .lib-tab:hover {
-        background: $accent 30%;
-        color: $text;
-    }
-    .lib-tab.active {
-        color: $primary;
-        text-style: bold underline;
-    }
-    .lib-tab.unavailable {
-        text-style: dim;
     }
     #library-body {
         height: 1fr;
@@ -129,6 +106,26 @@ class LibraryPage(Widget):
     #lib-songs {
         height: 1fr;
     }
+    #lib-playlist-view {
+        border: solid $secondary;
+    }
+    #lib-playlist-view:focus-within {
+        border: solid $accent;
+    }
+    /* Half the width the playlist header was made for: the title gives
+       way (ending in "…") so Start Radio and the shuffle lock stay on
+       screen. */
+    #lib-playlist-view #content-header {
+        padding: 0 0 1 1;
+    }
+    #lib-playlist-view .content-title {
+        width: 1fr;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+    #lib-playlist-view .content-title-spacer {
+        display: none;
+    }
     """
 
     # Right-panel fetches share a group, so the latest selection wins.
@@ -150,12 +147,14 @@ class LibraryPage(Widget):
         releases: list[dict[str, Any]] | None = None,
         tracks: list[dict[str, Any]] | None = None,
         focus: str | None = None,
+        playlist_id: str | None = None,
+        playlist_row: int | None = None,
         name: str | None = None,
         id: str | None = None,
         classes: str | None = None,
     ) -> None:
         super().__init__(name=name, id=id, classes=classes)
-        self._tab = tab if tab in ("artists", "albums") else "artists"
+        self._tab = tab if tab in LIBRARY_PAGE_TABS else "artists"
         self._level = 2 if level == 2 and self._tab == "artists" else 1
         self._artist = artist
         self._album = album
@@ -168,16 +167,15 @@ class LibraryPage(Widget):
         self._restore_focus = focus
         self._rest_timer: Timer | None = None
         self._loaded_kinds: set[str] = set()
+        self._playlist_id = playlist_id
+        self._playlist_row = playlist_row
 
     # ------------------------------------------------------------------
     # Layout
     # ------------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        with Horizontal(id="library-tabs"):
-            for key, label in TABS:
-                classes = "lib-tab unavailable" if key == "subs" else "lib-tab"
-                yield Static(label, id=f"lib-tab-{key}", classes=classes, markup=False)
+        yield LibraryTabs(self._tab)
         with Horizontal(id="library-body"):
             yield EntityPanel(
                 "Artists",
@@ -208,6 +206,16 @@ class LibraryPage(Widget):
             with Vertical(id=SONGS):
                 yield Label("Songs", id="lib-songs-title", markup=False)
                 yield TrackTable(show_album=False, show_index=True, id="lib-songs")
+            yield EntityPanel(
+                "Playlists",
+                id=PLAYLISTS,
+                columns=("title", "count"),
+                sort_options=("alpha", "default"),
+                sort_mode=self._sorts.get(PLAYLISTS, "alpha"),
+                nouns=("playlist", "playlists"),
+                actions=(("new", "+ New"),),
+            )
+            yield PlaylistView(id=PLAYLIST_VIEW)
 
     def on_mount(self) -> None:
         self._apply_layout()
@@ -224,6 +232,8 @@ class LibraryPage(Widget):
             # Opened from level 1: fetch the album's songs.
             self._start_detail(self._load_tracks(self._album))
         self._ensure_list_loaded()
+        if self._tab == "playlists":
+            self._enter_playlists()
         self._focus_initial()
 
     def on_unmount(self) -> None:
@@ -235,12 +245,15 @@ class LibraryPage(Widget):
     def _songs_table(self) -> TrackTable:
         return self.query_one("#lib-songs", TrackTable)
 
+    @property
+    def playlist_view(self) -> PlaylistView:
+        return self.query_one(f"#{PLAYLIST_VIEW}", PlaylistView)
+
     def _apply_layout(self) -> None:
         shown = _layout(self._tab, self._level)
-        for panel_id in (ARTISTS, RELEASES, ALBUMS, SONGS):
+        for panel_id in _ALL_PANELS:
             self.query_one(f"#{panel_id}").display = panel_id in shown
-        for key, _label in TABS:
-            self.query_one(f"#lib-tab-{key}").set_class(key == self._tab, "active")
+        self.query_one(LibraryTabs).set_active(self._tab)
 
     def _focus_initial(self) -> None:
         left, right = _layout(self._tab, self._level)
@@ -253,6 +266,10 @@ class LibraryPage(Widget):
     def _focus_panel(self, panel_id: str) -> None:
         if panel_id == SONGS:
             self._songs_table().focus()
+        elif panel_id == PLAYLIST_VIEW:
+            table = self.playlist_view.query_one(TrackTable)
+            if table.display:
+                table.focus()
         else:
             self._panel(panel_id).table.focus()
 
@@ -260,30 +277,31 @@ class LibraryPage(Widget):
     # Tabs
     # ------------------------------------------------------------------
 
-    def on_click(self, event: Click) -> None:
-        widget = event.widget
-        if widget is None or not widget.has_class("lib-tab"):
-            return
-        event.stop()
-        self.select_tab((widget.id or "").removeprefix("lib-tab-"))
-
     def select_tab(self, key: str) -> None:
-        host = cast("YTMHostBase", self.app)
-        if key in _TAB_PAGES:
-            # call_later: the swap removes this page, which must not wait
-            # inside its own handler for that to finish.
-            host.call_later(host.navigate_to, _TAB_PAGES[key])
-            return
-        if key == "subs":
-            host.notify("Subscriptions aren't in the Library yet.", timeout=2)
-            return
-        if key not in ("artists", "albums") or key == self._tab:
+        """Switch to the Artists, Albums or Playlists tab, in place."""
+        if key not in LIBRARY_PAGE_TABS or key == self._tab:
             return
         self._cancel_rest_timer()
         self._tab = key
         self._apply_layout()
         self._ensure_list_loaded()
+        if key == "playlists":
+            self._enter_playlists()
         self._focus_panel(_layout(self._tab, self._level)[0])
+
+    def _enter_playlists(self) -> None:
+        """Show the playlist this tab had open, or else the last one played."""
+        host = cast("YTMHostBase", self.app)
+        target = self._playlist_id or host._active_library_playlist_id
+        self._playlist_id = None
+        if not target:
+            return
+        self._cursor[PLAYLISTS] = target
+        self._panel(PLAYLISTS).move_cursor_to(target)
+        view = self.playlist_view
+        if view.active_playlist_id != target:
+            row, self._playlist_row = self._playlist_row, None
+            view.reload(target, focus=False, cursor_row=row)
 
     # ------------------------------------------------------------------
     # Saved artists and albums
@@ -291,7 +309,7 @@ class LibraryPage(Widget):
 
     def _ensure_list_loaded(self) -> None:
         """Fill the current tab's list from the cache, then refresh it."""
-        panel_id = ARTISTS if self._tab == "artists" else ALBUMS
+        panel_id = _TAB_LISTS[self._tab]
         kind = _LIST_KINDS[panel_id]
         if kind in self._loaded_kinds:
             return
@@ -305,7 +323,7 @@ class LibraryPage(Widget):
             panel.show_message("Loading your library…")
         if not host.library_cache.is_fresh(kind):
             # Not exclusive: each list is refreshed once per page, and the
-            # artists and albums refreshes must not cancel each other.
+            # lists' refreshes must not cancel each other.
             self.run_worker(
                 self._refresh_list(panel_id), name=f"library-{kind}", group=self.LIST_GROUP
             )
@@ -316,11 +334,11 @@ class LibraryPage(Widget):
         ytmusic = host.ytmusic
         if ytmusic is None:
             return
-        fetch = (
-            ytmusic.get_library_song_artists
-            if kind == "artists"
-            else ytmusic.get_all_library_albums
-        )
+        fetch = {
+            "artists": ytmusic.get_library_song_artists,
+            "albums": ytmusic.get_all_library_albums,
+            "playlists": ytmusic.get_all_library_playlists,
+        }[kind]
         items = await host.library_cache.refresh(kind, fetch)
         panel = self._panel(panel_id)
         if items is None:
@@ -329,7 +347,22 @@ class LibraryPage(Widget):
             return
         current = panel.highlighted_item()
         if current is not None:
-            self._cursor[panel_id] = current.get("browseId", "")
+            self._cursor[panel_id] = item_key(current)
+        self._fill_list(panel_id, items)
+
+    def reload_list(self, kind: str) -> None:
+        """Show the cached *kind* list again after the app changed it
+        (a playlist created, renamed, removed or recounted)."""
+        panel_id = next((p for p, k in _LIST_KINDS.items() if k == kind), None)
+        if panel_id is None or kind not in self._loaded_kinds:
+            return
+        items = cast("YTMHostBase", self.app).library_cache.cached(kind)
+        if items is None:
+            return
+        panel = self._panel(panel_id)
+        current = panel.highlighted_item()
+        if current is not None:
+            self._cursor[panel_id] = item_key(current)
         self._fill_list(panel_id, items)
 
     def _fill_list(self, panel_id: str, items: list[dict[str, Any]]) -> None:
@@ -375,9 +408,17 @@ class LibraryPage(Widget):
         """
         self._rest_timer = None
         host = cast("YTMHostBase", self.app)
-        browse_id = item.get("browseId") or ""
+        browse_id = item_key(item)
         if not browse_id:
             host.notify("No ID available for this item.", severity="warning", timeout=2)
+            return
+
+        if panel_id == PLAYLISTS:
+            view = self.playlist_view
+            if view.active_playlist_id != browse_id:
+                view.reload(browse_id, focus=explicit)
+            elif explicit:
+                self._focus_panel(PLAYLIST_VIEW)
             return
 
         if panel_id == ARTISTS:
@@ -506,15 +547,24 @@ class LibraryPage(Widget):
     # Menus and app keys
     # ------------------------------------------------------------------
 
+    def on_entity_panel_action_clicked(self, event: EntityPanel.ActionClicked) -> None:
+        event.stop()
+        if event.panel_id == PLAYLISTS and event.action == "new":
+            cast("YTMHostBase", self.app)._prompt_create_playlist()
+
     def on_entity_panel_item_right_clicked(self, event: EntityPanel.ItemRightClicked) -> None:
         event.stop()
         from ytm_player.ui.popups.actions import open_entity_actions
 
+        host = cast("YTMHostBase", self.app)
         item_type = _PANEL_ITEM_TYPES.get(event.panel_id, "album")
         item = event.item_data
+        if item_type == "playlist":
+            host._open_playlist_context_menu(item)
+            return
         if item_type == "artist":
             item = {**item, "browseId": artist_id(item.get("browseId"))}
-        open_entity_actions(cast("YTMHostBase", self.app), item, item_type, source="library")
+        open_entity_actions(host, item, item_type, source="library")
 
     def _focused_panel(self) -> EntityPanel | None:
         node = self.app.focused
@@ -525,7 +575,7 @@ class LibraryPage(Widget):
         return None
 
     def focused_entity(self) -> tuple[dict[str, Any], str] | None:
-        """The highlighted artist or album when a list has focus, else None.
+        """The highlighted artist, album or playlist when a list has focus, else None.
 
         Lets the app-level Add to Queue / Play Next keys act on an album row
         the way they act on a song row.
@@ -543,7 +593,7 @@ class LibraryPage(Widget):
         sorts: dict[str, str] = {}
         seeds: dict[str, int] = {}
         cursor: dict[str, str] = dict(self._cursor)
-        for panel_id in (ARTISTS, RELEASES, ALBUMS):
+        for panel_id in (ARTISTS, RELEASES, ALBUMS, PLAYLISTS):
             try:
                 panel = self._panel(panel_id)
             except Exception:
@@ -552,7 +602,7 @@ class LibraryPage(Widget):
             seeds[panel_id] = panel.seed
             item = panel.highlighted_item()
             if item is not None:
-                cursor[panel_id] = item.get("browseId", "")
+                cursor[panel_id] = item_key(item)
         state: dict[str, Any] = {
             "tab": self._tab,
             "level": self._level,
@@ -568,18 +618,31 @@ class LibraryPage(Widget):
             table = self._songs_table()
             if self._tracks is not None and table.row_count:
                 state["songs_row"] = table.cursor_row
+            view = self.playlist_view
+            if view.active_playlist_id:
+                # Top level: the app's playlist bookkeeping (delete, purge)
+                # looks for "playlist_id" in navigation state.
+                state["playlist_id"] = view.active_playlist_id
+                view_table = view.query_one(TrackTable)
+                if view_table.row_count:
+                    state["playlist_row"] = view_table.cursor_row
         except Exception:
             pass
         focused = self._focused_panel()
         if focused is not None:
             state["focus"] = focused.id
         elif isinstance(self.app.focused, TrackTable):
-            state["focus"] = SONGS
+            in_view = self.playlist_view in self.app.focused.ancestors
+            state["focus"] = PLAYLIST_VIEW if in_view else SONGS
         return state
 
     async def handle_action(self, action: Action, count: int = 1) -> None:
         """Process vim-style navigation actions dispatched from the app."""
         focused = self.app.focused
+        if isinstance(focused, TrackTable) and self.playlist_view in focused.ancestors:
+            # The playlist's own table, filter included (PlaylistView hosts it).
+            await focused.handle_action(action, count)
+            return
         if action == Action.FILTER:
             panel = self._focused_panel()
             if panel is None:

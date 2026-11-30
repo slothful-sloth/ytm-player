@@ -70,7 +70,6 @@ class Action(str, Enum):
     HELP = "help"
 
     # Sidebars
-    TOGGLE_SIDEBAR = "toggle_sidebar"
     TOGGLE_TRANSLITERATION = "toggle_transliteration"
     TOGGLE_ALBUM_ART = "toggle_album_art"
 
@@ -84,7 +83,6 @@ class Action(str, Enum):
     MARK_TOGGLE = "mark_toggle"
     MARK_RANGE = "mark_range"
     MARK_CLEAR = "mark_clear"
-    DISCOVERY_MIX = "discovery_mix"
     FILTER = "filter"
     PICK_COUNTRY = "pick_country"
     REORDER_DOWN = "reorder_down"
@@ -151,7 +149,6 @@ DEFAULT_BINDINGS: dict[str, list[str]] = {
     "queue": ["z"],
     "help": ["?", "C-h"],
     # Sidebars
-    "toggle_sidebar": ["C-e"],
     "toggle_transliteration": ["T"],
     "toggle_album_art": ["C-a"],
     # Actions
@@ -167,7 +164,6 @@ DEFAULT_BINDINGS: dict[str, list[str]] = {
     "mark_toggle": ["v"],
     "mark_range": ["V"],
     "mark_clear": ["escape"],
-    "discovery_mix": ["D"],
     "filter": ["/"],
     "pick_country": ["c"],
     # Queue track reorder. Capital J/K (like the existing G/Z/A bindings):

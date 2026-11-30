@@ -95,7 +95,7 @@ def test_every_exclusive_worker_names_a_group_of_its_own() -> None:
 def test_the_scan_sees_the_exclusive_sites() -> None:
     # A scan that found nothing would pass the check above for the wrong reason.
     sites = {site.split(":")[0] for site, _group in _exclusive_workers()}
-    assert {"ytm_player/app/_keys.py", "ytm_player/ui/pages/browse.py"} <= sites
+    assert {"ytm_player/ui/pages/search.py", "ytm_player/ui/pages/browse.py"} <= sites
     assert len(_exclusive_workers()) >= 25
 
 

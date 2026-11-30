@@ -2,7 +2,7 @@
 
 Accepting retries against the playlist that was just created — never a
 second one — and then runs the normal completion. Declining reports the
-playlist as created with nothing added, shows it in the sidebar and closes
+playlist as created with nothing added, shows it in the Library's playlist list and closes
 the picker with ``None`` (the caller keeps its marks; nothing was added, so
 it is not a recent target). A failed retry leaves the picker open with the
 created playlist and no dismissal.
@@ -38,9 +38,8 @@ class _Run:
         self.app.ytmusic.create_playlist = AsyncMock(return_value=("success", "NEWPL"))
         self.app.ytmusic.add_playlist_items = AsyncMock(side_effect=add_results)
         self.app._current_page = "search"
-        self.sidebar = MagicMock()
-        self.sidebar.refresh_playlists = AsyncMock()
-        self.app.query_one = lambda *_a: self.sidebar
+        self.app._refresh_library_playlists = AsyncMock()
+        self.app._playlist_showing = MagicMock(return_value=None)
 
     async def create(self) -> None:
         with (
@@ -83,7 +82,7 @@ async def test_duplicate_then_accept_retries_the_same_playlist_and_completes():
         call("NEWPL", IDS, duplicates=False),
         call("NEWPL", IDS, duplicates=True),
     ]
-    run.sidebar.refresh_playlists.assert_awaited_once()
+    run.app._refresh_library_playlists.assert_awaited_once()
     run.picker.dismiss.assert_called_once_with("NEWPL")
     assert "Added 2 tracks to 'Fresh'" in run.picker.notify.call_args.args[0]
 
@@ -96,7 +95,7 @@ async def test_duplicate_then_decline_reports_the_empty_playlist_and_closes():
 
     run.app.ytmusic.create_playlist.assert_awaited_once()
     run.app.ytmusic.add_playlist_items.assert_awaited_once_with("NEWPL", IDS, duplicates=False)
-    run.sidebar.refresh_playlists.assert_awaited_once()
+    run.app._refresh_library_playlists.assert_awaited_once()
     assert run.picker.notify.call_args.args[0] == "Created 'Fresh' with nothing added"
     run.picker.dismiss.assert_called_once_with(None)
     assert run.recorded_recent is False

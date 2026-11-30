@@ -116,17 +116,9 @@ class SessionMixin(YTMHostBase):
                 "Failed to update playback bar after restoring session state", exc_info=True
             )
 
-        # Restore sidebar state.
-        saved_sidebar = state.get("page_sidebars")
-        if not isinstance(saved_sidebar, dict):
-            # Sessions saved before the Library browser used another key, and
-            # their "library" entry meant the playlist view, now "playlist".
-            saved_sidebar = state.get("sidebar_per_page")
-            if isinstance(saved_sidebar, dict) and "library" in saved_sidebar:
-                saved_sidebar["playlist"] = saved_sidebar.pop("library")
-        if saved_sidebar and isinstance(saved_sidebar, dict):
-            self._sidebar_per_page = saved_sidebar
-        # Always start with lyrics sidebar closed regardless of previous session.
+        # Older sessions also saved the playlist sidebar's visibility per page
+        # ("sidebar_per_page", "page_sidebars"); the sidebar is gone, so those
+        # keys are ignored. Always start with lyrics sidebar closed regardless of previous session.
         self._lyrics_sidebar_open = False
 
         # Restore first-run hint flag — defaults False so legacy session.json
@@ -241,7 +233,6 @@ class SessionMixin(YTMHostBase):
             "queue_index": queue_index,
             "queue_context_id": self.queue.current_context_id,
             "resume": resume,
-            "page_sidebars": self._sidebar_per_page,
             "transliteration_enabled": self._get_transliteration_state(),
             "first_run_hint_shown": self._first_run_hint_shown,
             "mpris_hint_shown": self._mpris_hint_shown,

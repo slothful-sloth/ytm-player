@@ -140,7 +140,6 @@ predictive = true            # show search suggestions as you type
 theme = "ytm-dark"           # startup default Textual theme; a theme picked at runtime lasts for that session only
 album_art = true             # show colored half-block album art in playback bar
 progress_style = "block"     # block or line
-sidebar_width = 30
 col_index = 4                # 0 = auto-fill width
 col_title = 0                # 0 = auto-fill
 col_artist = 0               # 0 = auto-fill
@@ -151,8 +150,7 @@ region = "ZZ"                # ISO 3166-1 alpha-2 (or "ZZ" = Global, default) �
 home_shelves = 3             # number of recommendation shelves on Browse → For You (1–25);
                              # the Playlists tab always reads up to 25
 show_selection_info = true   # show focused-item full name in the row above the playback bar
-sidebar_overflow = "truncate"  # "truncate" (1-row + ellipsis) or "wrap" (multi-line names)
-show_queue_source = true     # show "Generated from: …" header on radio/discovery queues
+show_queue_source = true     # show "Generated from: …" header on radio queues
 ```
 
 `theme` is the startup default. Changing theme from Textual's command palette (`Ctrl+P` → `Theme`) updates the current session only and is not saved. To make the active theme the new default, run `Ctrl+P` → `Theme: Set Current as Default`, which writes it to `[ui] theme` in `config.toml`.

@@ -43,7 +43,7 @@ System dependency: `mpv` must be installed (`sudo pacman -S mpv` on Arch).
 **Three-layer structure:**
 
 - **`services/`** — Backend services: `Player` (mpv wrapper), `QueueManager` (shuffle/repeat), `StreamResolver` (yt-dlp), `YTMusicService` (ytmusicapi), `CacheManager` (LRU audio cache), `HistoryManager` (SQLite via aiosqlite), `AuthManager` (browser cookie extraction), `lrclib` (LRCLIB.net lyrics fallback — `get_synced_lyrics` runs a title sanitizer that strips `(feat. X)`, `(Remix)`, `(Remastered)`, `(Deluxe)`, `(Live)`, `(Acoustic)`, `(Official Music Video)`, etc., before lookup to improve match rate), `DownloadService` (offline downloads), `spotify_import` (Spotify playlist extraction and matching module). Platform-specific: `MPRISService` (Linux D-Bus), `MacOSMediaService` + `MacOSEventTapService` (macOS), `MediaKeysService` (Windows pynput). Optional: `DiscordRPC`, `LastFMService`.
-- **`ui/`** — Textual widgets: `pages/` (library, search, browse, context, queue, etc.), `sidebars/` (playlist list, synced lyrics), `popups/` (modals), `widgets/` (track table, progress bar, album art). Styling via `theme.py` with CSS variables.
+- **`ui/`** — Textual widgets: `pages/` (library, search, browse, context, queue, etc.), `sidebars/` (synced lyrics), `popups/` (modals), `widgets/` (track table, Library list panel and menu, progress bar, album art). Styling via `theme.py` with CSS variables.
 - **`config/`** — `Settings` dataclass loaded from `~/.config/ytm-player/config.toml`. `KeyMap` system supports multi-key vim sequences and count prefixes. All paths centralized in `paths.py`.
 
 **Key patterns:**
