@@ -24,7 +24,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - **Add to Queue and Play Next keys work on albums in Search**: with a row in the Albums panel highlighted, the keys now queue that album's tracks, as the right-click menu does. They used to fall back to the song that was playing and queue it again. On an artist row, or a panel with nothing highlighted, they now show a warning.
 
-- **Song lists no longer keep a column too wide after loading another list**: once a list with a very long artist name had been shown in a table, the Artist and Album columns kept that width for every later list, so Title shrank to a few characters and the table scrolled sideways. This was most visible on the Search page, which reuses one Songs table for every album. Columns now resize for each list, and when an artist name is very long, Artist and Album give way so Title keeps at least 20 characters.
+- **Song lists no longer keep a column too wide after loading another list**: once a list with a very long artist name had been shown in a table, the Artist and Album columns kept that width for every later list, so Title shrank to a few characters and the table scrolled sideways. This was most visible on the Search page, which reuses one Songs table for every album. Columns now resize for each list. Song titles are no longer cut to fit, either: Title is at least as wide as the longest title and fills any spare width, and a list too wide for the panel scrolls sideways.
 
 ### v2.3.0 (2026-11-25)
 

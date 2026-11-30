@@ -1,11 +1,12 @@
-"""TrackTable column widths: the table must never scroll sideways.
+"""TrackTable column widths: fill the table, scroll sideways only when needed.
 
-``_fill_title_column`` shrinks Title to fill exactly the width that is left
-over. It has to measure the width the rows actually get, which is only known
-once the layout has settled: the row-label gutter, the auto-grown Artist and
-Album widths and the vertical scrollbar all take cells away from the table
-after the first fill runs. Measuring too early pushes the rightmost column
-("Duration") past the viewport, which is the v1.9.2 regression.
+``_fill_title_column`` widens Title to fill the width the other columns leave
+over, but never below its longest title. It has to measure the width the rows
+actually get, which is only known once the layout has settled: the row-label
+gutter, the auto-grown Artist and Album widths and the vertical scrollbar all
+take cells away from the table after the first fill runs. Measuring too early
+makes a list that fits scroll sideways anyway, pushing the rightmost column
+past the viewport, which is the v1.9.2 regression.
 """
 
 from __future__ import annotations
@@ -151,14 +152,18 @@ async def test_reloading_a_short_list_shrinks_a_wide_artist_column_back():
         assert table.virtual_size.width <= table.scrollable_content_region.width
 
 
-async def test_a_very_long_artist_gives_way_so_title_stays_readable():
+async def test_long_columns_scroll_sideways_instead_of_cutting_title():
+    """Columns keep their content width; a list too wide for the table scrolls."""
+    long_title = "Blue Train (Alternate Take 8, Mono Version, 2022 Remaster)"
     app = _Host()
     async with app.run_test(size=(100, 24)) as pilot:
         table = app.query_one("#t", TrackTable)
-        table.load_tracks(_with_artist(_tracks(3), "Cast Member, " * 10))
+        tracks = _with_artist(_tracks(3), "Cast Member, " * 10)
+        tracks[1] = {**tracks[1], "title": long_title}
+        table.load_tracks(tracks)
         await settle(pilot)
 
         title = next(c for c in table.ordered_columns if c.key == "title")
-        assert title.width >= TrackTable._TITLE_MIN_WIDTH
-        assert table.virtual_size.width <= table.scrollable_content_region.width
-        assert "Duration" in _header_line(app)
+        assert title.width >= len(long_title)
+        assert _render_width(table, "artist") >= len("Cast Member, " * 10)
+        assert table.virtual_size.width > table.scrollable_content_region.width
