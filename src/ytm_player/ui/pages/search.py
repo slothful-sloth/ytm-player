@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.events import Click
 from textual.message import Message
 from textual.reactive import reactive
@@ -44,6 +45,10 @@ class SearchResultPanel(Widget):
 
     Displays a titled list of items. Each item stores its underlying data dict
     so callers can act on selection.
+
+    A ``sortable`` panel shows a toggle on its title line that re-sorts the
+    list alphabetically or by year (newest first). The mode persists across
+    ``load_items`` calls, so it stays in effect for later results.
     """
 
     DEFAULT_CSS = """
@@ -58,6 +63,27 @@ class SearchResultPanel(Widget):
         text-style: bold;
         color: $text;
         padding: 0 0 1 0;
+    }
+
+    SearchResultPanel .panel-header {
+        height: auto;
+        padding: 0 0 1 0;
+    }
+
+    SearchResultPanel .panel-header .panel-title {
+        width: 1fr;
+        padding: 0;
+    }
+
+    SearchResultPanel .sort-toggle {
+        width: auto;
+        height: 1;
+        padding: 0 1;
+        color: $primary;
+    }
+
+    SearchResultPanel .sort-toggle:hover {
+        background: $primary 30%;
     }
 
     SearchResultPanel ListView {
@@ -95,23 +121,76 @@ class SearchResultPanel(Widget):
             self.item_data = item_data
             self.panel_id = panel_id
 
+    # "default" keeps the order the items were loaded in (YouTube's).
+    SORT_MODES: ClassVar[tuple[str, ...]] = ("default", "alpha", "date")
+
     def __init__(
         self,
         title: str,
         *,
+        sortable: bool = False,
         name: str | None = None,
         id: str | None = None,
         classes: str | None = None,
     ) -> None:
         super().__init__(name=name, id=id, classes=classes)
         self._title = title
+        self._sortable = sortable
+        self.sort_mode = "default"
+        # As loaded (source order) and as displayed (sorted). Selection
+        # and right-click index into ``_items``: the rows the user sees.
+        self._source_items: list[dict[str, Any]] = []
         self._items: list[dict[str, Any]] = []
         self._right_click_pending = False
 
     def compose(self) -> ComposeResult:
-        yield Label(self._title, classes="panel-title", markup=False)
+        if self._sortable:
+            with Horizontal(classes="panel-header"):
+                yield Label(self._title, classes="panel-title", markup=False)
+                yield Static(self._sort_label(), classes="sort-toggle", markup=False)
+        else:
+            yield Label(self._title, classes="panel-title", markup=False)
         yield ListView(id=f"{self.id}-list")
         yield Static("", classes="panel-count")
+
+    def _sort_label(self) -> str:
+        """The toggle names the sort a click will apply."""
+        return "Sort by date" if self.sort_mode == "alpha" else "Sort alphabetical"
+
+    def set_sort_mode(self, mode: str) -> None:
+        """Re-sort the current items with *mode* and update the toggle."""
+        if mode not in self.SORT_MODES:
+            return
+        self.sort_mode = mode
+        if self._sortable:
+            self.query_one(".sort-toggle", Static).update(self._sort_label())
+        self.load_items(self._source_items)
+
+    @staticmethod
+    def _item_title(item: dict[str, Any]) -> str:
+        return str(item.get("title") or item.get("name") or item.get("artist") or "")
+
+    @staticmethod
+    def _item_year(item: dict[str, Any]) -> int | None:
+        year = str(item.get("year") or "")[:4]
+        return int(year) if len(year) == 4 and year.isdigit() else None
+
+    def _sorted(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Return *items* in the current sort order.
+
+        ``sorted`` is stable, so items with equal keys (same title, same
+        year, or no year at all) keep their loaded order.
+        """
+        if self.sort_mode == "alpha":
+            return sorted(items, key=lambda i: self._item_title(i).casefold())
+        if self.sort_mode == "date":
+
+            def by_year(item: dict[str, Any]) -> tuple[bool, int]:
+                year = self._item_year(item)
+                return (year is None, -(year or 0))
+
+            return sorted(items, key=by_year)
+        return list(items)
 
     def set_suffix(self, suffix: str) -> None:
         """Show what the panel holds after its title, e.g. "Albums · Name"."""
@@ -120,8 +199,9 @@ class SearchResultPanel(Widget):
         self.query_one(".panel-title", Label).update(text)
 
     def load_items(self, items: list[dict[str, Any]]) -> None:
-        """Replace panel contents with *items*."""
-        self._items = list(items)
+        """Replace panel contents with *items*, shown in the current sort order."""
+        self._source_items = list(items)
+        self._items = self._sorted(self._source_items)
         list_view = self.query_one(ListView)
         list_view.clear()
 
@@ -195,7 +275,12 @@ class SearchResultPanel(Widget):
             return None
 
     def on_click(self, event: Click) -> None:
-        """Handle right-click to emit ItemRightClicked."""
+        """Toggle the sort on a click of the sort toggle; emit ItemRightClicked."""
+        if event.button == 1 and self._sortable and event.widget is not None:
+            if event.widget.has_class("sort-toggle"):
+                event.stop()
+                self.set_sort_mode("date" if self.sort_mode == "alpha" else "alpha")
+                return
         if event.button == 3:
             event.stop()
             idx = self._find_clicked_item_index(event)
@@ -411,6 +496,7 @@ class SearchPage(Widget):
         search_mode: str | None = None,
         search_results: dict[str, list[dict[str, Any]]] | None = None,
         detail_state: dict[str, Any] | None = None,
+        albums_sort: str | None = None,
         cursor_row: int | None = None,
         name: str | None = None,
         id: str | None = None,
@@ -431,6 +517,7 @@ class SearchPage(Widget):
         self._restore_mode = search_mode
         self._restore_results = search_results
         self._restore_detail = detail_state
+        self._restore_albums_sort = albums_sort
         self._restore_cursor_row = cursor_row
         self._restoring = False
 
@@ -448,7 +535,7 @@ class SearchPage(Widget):
             with Horizontal(id="search-results"):
                 with Vertical(id="search-left"):
                     yield SearchResultPanel("Artists", id="artists-panel")
-                    yield SearchResultPanel("Albums", id="albums-panel")
+                    yield SearchResultPanel("Albums", id="albums-panel", sortable=True)
                 with Vertical(id="songs-panel"):
                     yield Label("Songs", id="songs-title", classes="panel-title", markup=False)
                     yield TrackTable(
@@ -473,6 +560,12 @@ class SearchPage(Widget):
             else f"[{mode_color}]▶[/{mode_color}] All"
         )
         mode_label.update(display)
+
+        # Restore the Albums sort first, so restored results load sorted.
+        if self._restore_albums_sort:
+            albums_panel = self.query_one("#albums-panel", SearchResultPanel)
+            albums_panel.set_sort_mode(self._restore_albums_sort)
+            self._restore_albums_sort = None
 
         # Restore previous search results if navigating back.
         has_restored = bool(self._restore_results and any(self._restore_results.values()))
@@ -532,6 +625,12 @@ class SearchPage(Widget):
             state["search_mode"] = self.search_mode
         if any(self._search_results.values()):
             state["search_results"] = self._search_results
+        try:
+            albums_panel = self.query_one("#albums-panel", SearchResultPanel)
+            if albums_panel.sort_mode != "default":
+                state["albums_sort"] = albums_panel.sort_mode
+        except NoMatches:
+            pass  # not composed yet
         table: TrackTable | None = None
         try:
             table = self.query_one("#songs-table", TrackTable)

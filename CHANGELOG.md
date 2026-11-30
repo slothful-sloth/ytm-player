@@ -12,6 +12,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - **Search drills down in place**: the Search page now shows Artists above Albums on the left and Songs on the right, and the Playlists section is gone. Selecting an artist fills Albums with their complete albums, singles and EPs, and fills Songs with their top songs, without leaving the page. Selecting an album fills Songs with its track list, and playing a song from it queues the album. Artists keeps the search results, so another artist is one selection away, and the Albums and Songs titles name what they show. Running the search again brings back the original results. For the full artist page, right-click an artist and choose Go to Artist.
 
+- **Sort an artist's albums alphabetically**: the Albums panel on the Search page has a toggle on its title line. "Sort alphabetical" sorts albums, singles and EPs together A–Z; the toggle then reads "Sort by date", which sorts newest first, with undated releases last. Until you use it, albums keep YouTube Music's order. The choice applies to every artist and search until you quit, and survives leaving the Search page.
+
 ### v2.3.0 (2026-11-25)
 
 **New features**
