@@ -272,3 +272,30 @@ async def test_focused_entity_names_the_highlighted_album(tmp_path):
         item, item_type = entity
         assert item_type == "album"
         assert item["title"] == "Alpha"
+
+
+async def test_years_stay_whole_when_a_long_list_brings_a_scrollbar(tmp_path):
+    """The first list that scrolls must not lose a column of cells to the
+    scrollbar: Title is fitted to the width before the scrollbar appears."""
+    app = _Host(tmp_path)
+
+    async def many_releases(browse_id: str) -> dict[str, Any]:
+        results = [
+            {"browseId": f"MPREb_{n}", "title": f"Release number {n:02d} " * 4, "year": "2024"}
+            for n in range(40)
+        ]
+        return {"name": "Long", "albums": {"results": results}}
+
+    app.ytmusic.get_artist = many_releases  # type: ignore[method-assign]
+    async with app.run_test(size=(120, 24)) as pilot:
+        await settle(pilot)
+        await pilot.press("enter")
+        await settle(pilot)
+
+        table = app.query_one(f"#{RELEASES}", EntityPanel).table
+        assert table.show_vertical_scrollbar
+        lines = [
+            s.text for s in app.screen._compositor.render_strips() if "Release number" in s.text
+        ]
+        assert lines
+        assert all("2024" in line for line in lines), lines

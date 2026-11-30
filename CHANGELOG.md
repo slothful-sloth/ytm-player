@@ -18,6 +18,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 **Changes**
 
+- **Browse and Import are no longer in the footer**: Browse is still on `g b`, and a Spotify playlist can still be imported with `ytm import <url>`.
+
 - **The playlist view is now its own page**: choosing a playlist in the sidebar opens it as before, but the Library button and `g l` open the new Library page. The startup page setting `library` opens the new page too.
 
 - **Album and artist rows use the full panel width**: in the Search page's Albums and Artists panels, the year (or subscriber count) now has its own right-aligned column, and the title takes the rest of the row. Titles are no longer cut at 60 characters. They end in "…" only when the panel is too narrow, so a wider window shows more. "Single" and "EP" follow the title.

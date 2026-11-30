@@ -46,7 +46,7 @@ class TestPinnedNavClicks:
         posted.assert_not_called()
 
 
-async def test_sidebar_omits_browse_but_footer_keeps_it():
+async def test_neither_sidebar_nor_footer_lists_browse():
     class Host(App):
         def compose(self) -> ComposeResult:
             yield PlaylistSidebar()
@@ -61,4 +61,5 @@ async def test_sidebar_omits_browse_but_footer_keeps_it():
             "ps-nav-discovery",
         ]
         assert not app.query("#ps-nav-browse")
-        assert app.query_one("#footer-browse").display
+        # Browse is reached with "g b"; the footer no longer lists it.
+        assert not app.query("#footer-browse")

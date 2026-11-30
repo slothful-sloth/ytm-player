@@ -124,10 +124,14 @@ class EntityTable(DataTable):
     """The rows of an ``EntityPanel``; one click or Enter opens a row."""
 
     DEFAULT_CSS = """
+    /* scrollbar-gutter: stable keeps the vertical scrollbar's cells
+       reserved even while it's hidden, so the columns fitted to the width
+       still fit once a long list brings the scrollbar in. */
     EntityTable {
         height: 1fr;
         width: 1fr;
         scrollbar-size-horizontal: 0;
+        scrollbar-gutter: stable;
     }
     EntityTable > .datatable--cursor {
         background: $selected-item;
@@ -157,6 +161,8 @@ class EntityTable(DataTable):
         self.clear()
         self.add_rows([tuple(_cell(item, key) for key in self._column_keys) for item in self._rows])
         self._fit_columns()
+        # The width is only final once the layout has settled.
+        self.call_after_refresh(self._fit_columns)
 
     def item_at(self, row: int | None) -> dict[str, Any] | None:
         if row is not None and 0 <= row < len(self._rows):
