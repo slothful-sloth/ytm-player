@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+### Unreleased
+
+**New features**
+
+- **Search drills down in place**: the Search page now shows Artists above Albums on the left and Songs on the right, and the Playlists section is gone. Selecting an artist fills Albums with their complete albums, singles and EPs, and fills Songs with their top songs, without leaving the page. Selecting an album fills Songs with its track list, and playing a song from it queues the album. Artists keeps the search results, so another artist is one selection away, and the Albums and Songs titles name what they show. Running the search again brings back the original results. For the full artist page, right-click an artist and choose Go to Artist.
+
 ### v2.3.0 (2026-11-25)
 
 **New features**

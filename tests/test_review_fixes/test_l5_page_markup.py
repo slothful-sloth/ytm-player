@@ -121,7 +121,8 @@ async def test_search_result_rows_show_as_typed() -> None:
                     "year": "2020",
                 },
                 {"resultType": "artist", "artist": BAD_CLOSE, "subscribers": "2K"},
-                {"resultType": "playlist", "title": CLICK, "author": "me", "itemCount": "5"},
+                # An artist's own release, shown after drilling into an artist.
+                {"category": "artist_album", "title": CLICK, "year": "1999", "type": "EP"},
             ]
         )
         await pilot.pause()
@@ -129,7 +130,7 @@ async def test_search_result_rows_show_as_typed() -> None:
         assert _list_texts(panel.query_one(ListView)) == [
             "Hits [Deluxe] - Band (2020)",
             f"{BAD_CLOSE}  [2K]",
-            f"{CLICK} by me (5 tracks)",
+            f"{CLICK} (1999) · EP",
         ]
 
 

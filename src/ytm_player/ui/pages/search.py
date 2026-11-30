@@ -17,8 +17,10 @@ from textual.widgets import Input, Label, ListItem, ListView, Static
 
 from ytm_player.config.keymap import Action
 from ytm_player.config.settings import get_settings
+from ytm_player.ui.pages.context import expand_artist_discography, load_full_artist_songs
 from ytm_player.ui.theme import get_theme
 from ytm_player.ui.widgets.track_table import TrackTable
+from ytm_player.utils.bidi import isolate_bidi
 from ytm_player.utils.formatting import (
     copy_to_clipboard,
     extract_artist,
@@ -33,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Search result panel (for Albums, Artists, Playlists)
+# Search result panel (for Albums, Artists)
 # ---------------------------------------------------------------------------
 
 
@@ -107,9 +109,15 @@ class SearchResultPanel(Widget):
         self._right_click_pending = False
 
     def compose(self) -> ComposeResult:
-        yield Label(self._title, classes="panel-title")
+        yield Label(self._title, classes="panel-title", markup=False)
         yield ListView(id=f"{self.id}-list")
         yield Static("", classes="panel-count")
+
+    def set_suffix(self, suffix: str) -> None:
+        """Show what the panel holds after its title, e.g. "Albums · Name"."""
+        # isolate_bidi: an RTL artist/album name must not reorder the title.
+        text = f"{self._title} \u00b7 {isolate_bidi(suffix)}" if suffix else self._title
+        self.query_one(".panel-title", Label).update(text)
 
     def load_items(self, items: list[dict[str, Any]]) -> None:
         """Replace panel contents with *items*."""
@@ -146,12 +154,17 @@ class SearchResultPanel(Widget):
             suffix = f"  [{subs}]" if subs else ""
             return truncate(f"{title}{suffix}", 60)
 
-        if result_type in ("playlist", "playlists"):
-            author = item.get("author", "")
-            count = item.get("itemCount", item.get("count", ""))
-            suffix = f" by {author}" if author else ""
-            suffix += f" ({count} tracks)" if count else ""
-            return truncate(f"{title}{suffix}", 60)
+        if result_type == "artist_album":
+            # An artist's own discography: the artist is already known, so
+            # show year and release type (Single / EP) instead.
+            year = item.get("year", "")
+            release_type = item.get("type", "")
+            suffix = f" ({year})" if year else ""
+            if release_type and release_type != "Album":
+                suffix += f" \u00b7 {release_type}"
+            # Truncate the title, then isolate it (after truncate, so the
+            # closing PDI survives), so an RTL title can't pull the suffix.
+            return isolate_bidi(truncate(title, 60 - len(suffix))) + suffix
 
         # Fallback
         return truncate(title, 60)
@@ -266,8 +279,13 @@ class SearchPage(Widget):
     Layout:
         - Search input with mode toggle at the top
         - Suggestion dropdown when input is focused and non-empty
-        - Songs panel (TrackTable) alongside Albums, Artists panels
-        - Playlists panel spanning full width below
+        - Left column: Artists panel above a taller Albums panel
+        - Right column: Songs panel (TrackTable) at full height
+
+    Selecting an item drills down in place rather than navigating away:
+    an artist fills Albums with its discography and Songs with its top
+    songs; an album fills Songs with its track list. Artists always keeps
+    the search results. Running a search restores plain results everywhere.
     """
 
     DEFAULT_CSS = """
@@ -304,24 +322,24 @@ class SearchPage(Widget):
         height: 1fr;
     }
 
+    #search-left {
+        width: 1fr;
+        height: 1fr;
+    }
+
     #songs-panel {
-        width: 2fr;
+        width: 1fr;
+        height: 1fr;
         border: solid $secondary;
         padding: 0 1;
     }
 
-    #albums-panel {
-        width: 1fr;
-    }
-
     #artists-panel {
-        width: 1fr;
+        height: 2fr;
     }
 
-    #playlists-panel {
-        height: auto;
-        max-height: 10;
-        width: 1fr;
+    #albums-panel {
+        height: 3fr;
     }
 
     #suggestion-overlay {
@@ -360,10 +378,6 @@ class SearchPage(Widget):
     #artists-panel:focus-within {
         border: solid $accent;
     }
-
-    #playlists-panel:focus-within {
-        border: solid $accent;
-    }
     """
 
     search_mode: reactive[str] = reactive("music")
@@ -372,16 +386,23 @@ class SearchPage(Widget):
     # A search supersedes the previous search; a suggestions or recent-searches
     # fetch supersedes the previous one of those (they fill the same overlay).
     # Separate groups: typing while a search runs must not cancel the search.
+    # Drill-down fetches (artist / album selected) share one group so the
+    # latest selection always wins: an artist's background full-songs fetch
+    # must not land on top of an album track list picked after it.
     SEARCH_GROUP: ClassVar[str] = "search"
     SUGGEST_GROUP: ClassVar[str] = "search-suggest"
+    DETAIL_GROUP: ClassVar[str] = "search-detail"
 
     # Filters to pass to ytmusicapi for music-only mode.
     _MUSIC_FILTERS: dict[str, str] = {
         "songs": "songs",
         "albums": "albums",
         "artists": "artists",
-        "playlists": "community_playlists",
     }
+
+    @staticmethod
+    def _empty_results() -> dict[str, list[dict[str, Any]]]:
+        return {"songs": [], "albums": [], "artists": []}
 
     def __init__(
         self,
@@ -389,6 +410,7 @@ class SearchPage(Widget):
         last_query: str | None = None,
         search_mode: str | None = None,
         search_results: dict[str, list[dict[str, Any]]] | None = None,
+        detail_state: dict[str, Any] | None = None,
         cursor_row: int | None = None,
         name: str | None = None,
         id: str | None = None,
@@ -397,16 +419,18 @@ class SearchPage(Widget):
         super().__init__(name=name, id=id, classes=classes)
         self._debounce_timer: Timer | None = None
         self._last_query: str = ""
-        self._search_results: dict[str, list[dict[str, Any]]] = {
-            "songs": [],
-            "albums": [],
-            "artists": [],
-            "playlists": [],
-        }
+        self._search_results: dict[str, list[dict[str, Any]]] = self._empty_results()
+        # Drill-down views. ``None`` means the panel shows search results.
+        self._albums_view: list[dict[str, Any]] | None = None
+        self._albums_suffix: str = ""
+        self._songs_view: list[dict[str, Any]] | None = None
+        self._songs_suffix: str = ""
+        self._songs_entity_id: str | None = None
         # State restoration from navigation.
         self._restore_query = last_query
         self._restore_mode = search_mode
         self._restore_results = search_results
+        self._restore_detail = detail_state
         self._restore_cursor_row = cursor_row
         self._restoring = False
 
@@ -422,16 +446,16 @@ class SearchPage(Widget):
             yield SuggestionList(id="suggestion-overlay")
             yield Static("", id="loading-msg", classes="loading-indicator")
             with Horizontal(id="search-results"):
+                with Vertical(id="search-left"):
+                    yield SearchResultPanel("Artists", id="artists-panel")
+                    yield SearchResultPanel("Albums", id="albums-panel")
                 with Vertical(id="songs-panel"):
-                    yield Label("Songs", classes="panel-title")
+                    yield Label("Songs", id="songs-title", classes="panel-title", markup=False)
                     yield TrackTable(
                         show_album=True,
                         show_index=True,
                         id="songs-table",
                     )
-                yield SearchResultPanel("Albums", id="albums-panel")
-                yield SearchResultPanel("Artists", id="artists-panel")
-            yield SearchResultPanel("Playlists", id="playlists-panel")
 
     def on_mount(self) -> None:
         if self._restore_mode:
@@ -454,11 +478,18 @@ class SearchPage(Widget):
         has_restored = bool(self._restore_results and any(self._restore_results.values()))
         if has_restored:
             self._restoring = True
-            self._search_results = self._restore_results  # type: ignore[assignment]
+            # Older cached state may still carry a "playlists" key; keep
+            # only the categories this page shows.
+            restored = self._restore_results or {}
+            self._search_results = {
+                key: list(restored.get(key, [])) for key in self._empty_results()
+            }
             self._last_query = self._restore_query or ""
             search_input = self.query_one("#search-input", Input)
             search_input.value = self._last_query
             self._populate_results(self._search_results)
+            if self._restore_detail:
+                self._apply_detail_state(self._restore_detail)
             # Restore cursor position in songs table.
             if self._restore_cursor_row is not None:
                 try:
@@ -467,8 +498,9 @@ class SearchPage(Widget):
                         table.move_cursor(row=self._restore_cursor_row)
                 except Exception:
                     pass
-            self._restore_results = None
-            self._restore_cursor_row = None
+        self._restore_results = None
+        self._restore_detail = None
+        self._restore_cursor_row = None
 
         # Auto-focus the search input ONLY on fresh entry. If we restored
         # results from the page-state cache, leave focus on whatever the
@@ -487,12 +519,9 @@ class SearchPage(Widget):
             self._debounce_timer.stop()
             self._debounce_timer = None
         # Release potentially large search result data.
-        self._search_results = {
-            "songs": [],
-            "albums": [],
-            "artists": [],
-            "playlists": [],
-        }
+        self._search_results = self._empty_results()
+        self._albums_view = None
+        self._songs_view = None
 
     def get_nav_state(self) -> dict[str, Any]:
         """Return state to preserve when navigating away."""
@@ -503,13 +532,36 @@ class SearchPage(Widget):
             state["search_mode"] = self.search_mode
         if any(self._search_results.values()):
             state["search_results"] = self._search_results
+        table: TrackTable | None = None
         try:
             table = self.query_one("#songs-table", TrackTable)
             if table.cursor_row is not None:
                 state["cursor_row"] = table.cursor_row
         except Exception:
             pass
+        if self._albums_view is not None or self._songs_view is not None:
+            songs_view = self._songs_view
+            # An artist's full songs list may still have been growing in
+            # the background; the table holds the latest contents.
+            if songs_view is not None and table is not None:
+                songs_view = list(table.tracks)
+            state["detail_state"] = {
+                "albums_view": self._albums_view,
+                "albums_suffix": self._albums_suffix,
+                "songs_view": songs_view,
+                "songs_suffix": self._songs_suffix,
+                "songs_entity_id": self._songs_entity_id,
+            }
         return state
+
+    def _apply_detail_state(self, detail: dict[str, Any]) -> None:
+        """Re-show the drill-down views saved by ``get_nav_state``."""
+        albums = detail.get("albums_view")
+        if albums is not None:
+            self._show_albums(albums, detail.get("albums_suffix", ""))
+        songs = detail.get("songs_view")
+        if songs is not None:
+            self._show_songs(songs, detail.get("songs_suffix", ""), detail.get("songs_entity_id"))
 
     # ------------------------------------------------------------------
     # Input handling
@@ -709,9 +761,12 @@ class SearchPage(Widget):
         """Run the search as this page's worker.
 
         A suggestions fetch still in flight is cancelled: landing after a
-        fast search, it would cover the results with the overlay.
+        fast search, it would cover the results with the overlay. So is a
+        drill-down fetch: the new results would otherwise be overwritten by
+        the artist or album it was loading.
         """
         self.workers.cancel_group(self, self.SUGGEST_GROUP)
+        self.workers.cancel_group(self, self.DETAIL_GROUP)
         self.run_worker(
             self._execute_search(query), name="search", group=self.SEARCH_GROUP, exclusive=True
         )
@@ -761,16 +816,11 @@ class SearchPage(Widget):
 
     async def _search_music(self, query: str) -> dict[str, list[dict[str, Any]]]:
         """Execute filtered searches for each category (music-only mode)."""
-        results: dict[str, list[dict[str, Any]]] = {
-            "songs": [],
-            "albums": [],
-            "artists": [],
-            "playlists": [],
-        }
+        results = self._empty_results()
 
         ytmusic = cast("YTMHostBase", self.app).ytmusic
         assert ytmusic is not None
-        # Run all four searches concurrently.
+        # Run the per-category searches concurrently.
         tasks = {
             category: ytmusic.search(query, filter=api_filter, limit=10)
             for category, api_filter in self._MUSIC_FILTERS.items()
@@ -788,12 +838,7 @@ class SearchPage(Widget):
 
     async def _search_all(self, query: str) -> dict[str, list[dict[str, Any]]]:
         """Execute a single unfiltered search and categorize results."""
-        results: dict[str, list[dict[str, Any]]] = {
-            "songs": [],
-            "albums": [],
-            "artists": [],
-            "playlists": [],
-        }
+        results = self._empty_results()
 
         ytmusic = cast("YTMHostBase", self.app).ytmusic
         assert ytmusic is not None
@@ -807,8 +852,6 @@ class SearchPage(Widget):
                 results["albums"].append(item)
             elif result_type == "artist":
                 results["artists"].append(item)
-            elif result_type == "playlist":
-                results["playlists"].append(item)
 
         return results
 
@@ -817,20 +860,32 @@ class SearchPage(Widget):
     # ------------------------------------------------------------------
 
     def _populate_results(self, results: dict[str, list[dict[str, Any]]]) -> None:
-        """Push result data into each panel widget."""
-        # Songs go into the TrackTable.
-        songs_table = self.query_one("#songs-table", TrackTable)
-        songs_table.load_tracks(normalize_tracks(results.get("songs", [])))
-
-        # Albums, Artists, Playlists go into SearchResultPanels.
-        albums_panel = self.query_one("#albums-panel", SearchResultPanel)
-        albums_panel.load_items(results.get("albums", []))
-
+        """Push search results into every panel, dropping any drill-down."""
         artists_panel = self.query_one("#artists-panel", SearchResultPanel)
         artists_panel.load_items(results.get("artists", []))
 
-        playlists_panel = self.query_one("#playlists-panel", SearchResultPanel)
-        playlists_panel.load_items(results.get("playlists", []))
+        self._show_albums(results.get("albums", []), "")
+        self._albums_view = None
+
+        self._show_songs(normalize_tracks(results.get("songs", [])), "", None)
+        self._songs_view = None
+
+    def _show_albums(self, albums: list[dict[str, Any]], suffix: str) -> None:
+        """Fill the Albums panel and record it as a drill-down view."""
+        self._albums_view = albums
+        self._albums_suffix = suffix
+        panel = self.query_one("#albums-panel", SearchResultPanel)
+        panel.load_items(albums)
+        panel.set_suffix(suffix)
+
+    def _show_songs(self, tracks: list[dict[str, Any]], suffix: str, entity_id: str | None) -> None:
+        """Fill the Songs table (normalized *tracks*) and record the view."""
+        self._songs_view = tracks
+        self._songs_suffix = suffix
+        self._songs_entity_id = entity_id
+        self.query_one("#songs-table", TrackTable).load_tracks(tracks)
+        title = f"Songs \u00b7 {isolate_bidi(suffix)}" if suffix else "Songs"
+        self.query_one("#songs-title", Label).update(title)
 
     def _clear_stale_results(self) -> None:
         """Empty all result panels.
@@ -839,12 +894,9 @@ class SearchPage(Widget):
         on screen, so a follow-up Escape doesn't focus the songs-table on
         results from a previous search.
         """
-        self._search_results = {
-            "songs": [],
-            "albums": [],
-            "artists": [],
-            "playlists": [],
-        }
+        self.workers.cancel_group(self, self.DETAIL_GROUP)
+        self._update_loading("")
+        self._search_results = self._empty_results()
         self._last_query = ""
         try:
             self._populate_results(self._search_results)
@@ -910,40 +962,118 @@ class SearchPage(Widget):
         host = cast("YTMHostBase", self.app)
         await host._replace_queue_and_play(
             table.tracks,
-            entity_id=None,
+            entity_id=self._songs_entity_id,
             start_index=event.index,
             autoplay=False,
         )
         await host.play_track(event.track)
 
-    async def on_search_result_panel_item_selected(
-        self, event: SearchResultPanel.ItemSelected
-    ) -> None:
-        """Navigate to the context page for the selected album/artist/playlist."""
+    def on_search_result_panel_item_selected(self, event: SearchResultPanel.ItemSelected) -> None:
+        """Drill down in place: an artist fills Albums + Songs, an album fills Songs."""
+        event.stop()
         item = event.item_data
-        panel_id = event.panel_id
-        result_type = item.get("resultType", "")
         host = cast("YTMHostBase", self.app)
 
-        if panel_id == "albums-panel" or result_type == "album":
-            browse_id = item.get("browseId") or item.get("album_id")
-            if browse_id:
-                await host.navigate_to("context", context_type="album", context_id=browse_id)
-
-        elif panel_id == "artists-panel" or result_type == "artist":
+        if event.panel_id == "artists-panel":
             browse_id = item.get("browseId") or item.get("artist_id")
-            if browse_id:
-                await host.navigate_to("context", context_type="artist", context_id=browse_id)
+            name = item.get("artist") or item.get("title") or item.get("name") or "Unknown artist"
+            if not browse_id:
+                host.notify("No ID available for this artist.", severity="warning", timeout=2)
+                return
+            self.run_worker(
+                self._load_artist(browse_id, name),
+                name="artist-detail",
+                group=self.DETAIL_GROUP,
+                exclusive=True,
+            )
 
-        elif panel_id == "playlists-panel" or result_type == "playlist":
-            browse_id = item.get("browseId") or item.get("playlistId")
-            if browse_id:
-                await host.navigate_to("context", context_type="playlist", context_id=browse_id)
+        elif event.panel_id == "albums-panel":
+            browse_id = item.get("browseId") or item.get("album_id")
+            title = item.get("title") or "Unknown album"
+            if not browse_id:
+                host.notify("No ID available for this album.", severity="warning", timeout=2)
+                return
+            self.run_worker(
+                self._load_album(browse_id, title),
+                name="album-detail",
+                group=self.DETAIL_GROUP,
+                exclusive=True,
+            )
+
+    async def _load_artist(self, browse_id: str, name: str) -> None:
+        """Fill Albums with the artist's discography and Songs with their songs.
+
+        Shows the ~5-song preview straight away, then swaps in the artist's
+        full songs list. That second fetch runs inside this worker so that a
+        later selection (which cancels the DETAIL_GROUP) also cancels it.
+        """
+        self._update_loading(f"Loading {name}\u2026")
+        try:
+            ytmusic = cast("YTMHostBase", self.app).ytmusic
+            assert ytmusic is not None
+            data = await ytmusic.get_artist(browse_id)
+            if not data:
+                self._update_loading("Couldn't load this artist.")
+                return
+            await expand_artist_discography(ytmusic, data)
+            name = data.get("name") or name
+
+            releases: list[dict[str, Any]] = []
+            for key in ("albums", "singles"):
+                section = data.get(key)
+                if isinstance(section, dict):
+                    releases.extend(
+                        {**release, "category": "artist_album"}
+                        for release in section.get("results", [])
+                        if isinstance(release, dict)
+                    )
+            self._show_albums(releases, name)
+
+            songs_section = data.get("songs")
+            if not isinstance(songs_section, dict):
+                songs_section = {}
+            self._show_songs(
+                normalize_tracks(songs_section.get("results", [])),
+                f"Top songs: {name}",
+                browse_id,
+            )
+            self._update_loading("")
+
+            songs_browse_id = songs_section.get("browseId")
+            if songs_browse_id:
+                table = self.query_one("#songs-table", TrackTable)
+                await load_full_artist_songs(ytmusic, songs_browse_id, table)
+                self._songs_view = list(table.tracks)
+        except asyncio.CancelledError:
+            # A newer selection or search took over; it owns the loading line.
+            raise
+        except Exception:
+            logger.exception("Failed to load artist %s in search", browse_id)
+            self._update_loading("Couldn't load this artist.")
+
+    async def _load_album(self, browse_id: str, title: str) -> None:
+        """Fill Songs with the album's track list; Albums is left as it is."""
+        self._update_loading(f"Loading {title}\u2026")
+        try:
+            ytmusic = cast("YTMHostBase", self.app).ytmusic
+            assert ytmusic is not None
+            data = await ytmusic.get_album(browse_id)
+            if not data:
+                self._update_loading("Couldn't load this album.")
+                return
+            title = data.get("title") or title
+            self._show_songs(normalize_tracks(data.get("tracks", [])), title, browse_id)
+            self._update_loading("")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Failed to load album %s in search", browse_id)
+            self._update_loading("Couldn't load this album.")
 
     def on_search_result_panel_item_right_clicked(
         self, event: SearchResultPanel.ItemRightClicked
     ) -> None:
-        """Open context menu for right-clicked album/artist/playlist."""
+        """Open context menu for right-clicked album/artist."""
         from ytm_player.ui.popups.actions import ActionsPopup
 
         item = event.item_data
@@ -954,7 +1084,6 @@ class SearchPage(Widget):
         type_map = {
             "albums-panel": "album",
             "artists-panel": "artist",
-            "playlists-panel": "playlist",
         }
         item_type = type_map.get(panel_id, "track")
 
