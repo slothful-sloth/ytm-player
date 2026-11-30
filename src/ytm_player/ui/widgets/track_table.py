@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from typing import Any
+from typing import Any, ClassVar
 
 from rich.text import Text
 from textual.events import Click, MouseDown, MouseMove, MouseUp
@@ -13,7 +13,7 @@ from textual.geometry import Size
 from textual.message import Message
 from textual.timer import Timer
 from textual.widgets import DataTable
-from textual.widgets.data_table import Column, RowKey
+from textual.widgets.data_table import Column, ColumnKey, RowKey
 
 from ytm_player.config import Action
 from ytm_player.config.settings import get_settings
@@ -38,7 +38,7 @@ _SORT_KEYS: dict[str, Callable[[dict], Any]] = {
 class TrackTable(DataTable):
     """A DataTable subclass for displaying lists of tracks.
 
-    Columns: mark, #, Title, Artist, Album, Duration.
+    Columns: mark, #, Title, Duration, Artist, Album.
 
     Tracks are stored as dicts matching the queue/search result format:
         {
@@ -191,6 +191,9 @@ class TrackTable(DataTable):
         self._resize_start_x: int = 0
         self._resize_start_width: int = 0
         self._title_manual_width: bool = False
+        # Artist / Album columns narrowed by _fill_title_column so Title keeps
+        # its minimum width; each call restores them before measuring again.
+        self._capped_columns: set[ColumnKey] = set()
         # Selection state. Every index here is an ``_original_index`` into
         # ``_all_tracks`` (one occurrence), never a visible row number.
         self._marked: set[int] = set()
@@ -318,10 +321,10 @@ class TrackTable(DataTable):
         if self._show_index:
             self.add_column("#", width=w(ui.col_index), key="index")
         self.add_column("Title", width=w(ui.col_title), key="title")
+        self.add_column("Duration", width=w(ui.col_duration), key="duration")
         self.add_column("Artist", width=w(ui.col_artist), key="artist")
         if self._show_album:
             self.add_column("Album", width=w(ui.col_album), key="album")
-        self.add_column("Duration", width=w(ui.col_duration), key="duration")
 
     # -- Data loading -----------------------------------------------------
 
@@ -338,6 +341,7 @@ class TrackTable(DataTable):
         self._occurrence_keys = list(keys) if keys is not None else None
         self._reset_selection()
         self.clear()
+        self._reset_auto_widths()
         # Stamp each track with its original playlist position.
         self._all_tracks = []
         self._tracks = []
@@ -570,10 +574,10 @@ class TrackTable(DataTable):
         # Text, not str: DataTable parses a str cell as markup, and this is
         # outside text ("[live]" would vanish, "[/x]" would raise).
         cells.append(Text(isolate_bidi(reorder_rtl_line(title or ""))))
+        cells.append(format_duration(duration) if duration else "--:--")
         cells.append(Text(isolate_bidi(reorder_rtl_line(artist))))
         if self._show_album:
             cells.append(Text(isolate_bidi(reorder_rtl_line(album))))
-        cells.append(format_duration(duration) if duration else "--:--")
 
         video_id = track.get("video_id", f"row_{index}")
         # Pass a label on every row so Textual reserves the row-label
@@ -891,8 +895,57 @@ class TrackTable(DataTable):
         self._invalidate_table()
         self._refill_pending = False
 
+    # Title never gets narrower than this while Artist / Album can give way,
+    # and those two never get narrower than their floor.
+    _TITLE_MIN_WIDTH: ClassVar[int] = 20
+    _FLEX_COLUMN_FLOOR: ClassVar[int] = 12
+    _FLEX_COLUMN_KEYS: ClassVar[tuple[str, ...]] = ("artist", "album")
+
+    def _reset_auto_widths(self) -> None:
+        """Shrink every auto-width column back to its header's width.
+
+        ``DataTable.clear()`` keeps each column's ``content_width``, and
+        adding rows only ever grows it. A table that is reloaded in place
+        (the Search page's Songs panel) would otherwise keep the widest
+        Artist or Album it has ever shown and squeeze Title off-screen.
+        The rows added next grow the widths back to what they need.
+        """
+        for column in self.columns.values():
+            if column.key in self._capped_columns:
+                column.auto_width = True
+            if column.auto_width:
+                column.content_width = column.label.cell_len
+        self._capped_columns.clear()
+
+    def _cap_flex_columns(self, deficit: int) -> int:
+        """Narrow Artist / Album, widest first, by up to *deficit* cells.
+
+        Only auto-width columns are touched (a width set in config or by
+        dragging stays). Returns the number of cells freed.
+        """
+        flexible = [
+            c for c in self.ordered_columns if c.auto_width and c.key in self._FLEX_COLUMN_KEYS
+        ]
+        for column in flexible:
+            column.width = column.content_width
+            column.auto_width = False
+            self._capped_columns.add(column.key)
+        freed = 0
+        while freed < deficit:
+            widest = max(flexible, key=lambda c: c.width, default=None)
+            if widest is None or widest.width <= self._FLEX_COLUMN_FLOOR:
+                break
+            widest.width -= 1
+            freed += 1
+        return freed
+
     def _fill_title_column(self) -> None:
-        """Expand the Title column to fill any remaining table width."""
+        """Expand the Title column to fill any remaining table width.
+
+        When Artist / Album leave Title less than ``_TITLE_MIN_WIDTH``, they
+        are narrowed (down to a floor) so the table fits without scrolling
+        sideways; their cells are then cut short instead of Title.
+        """
         if self._resize_col is not None or self._title_manual_width:
             return
         # Not self.size.width: that still counts the vertical scrollbar's cells.
@@ -903,9 +956,17 @@ class TrackTable(DataTable):
         if title_col is None:
             return
 
+        # Undo the previous call's caps, so a wider window gets them back.
+        for column in self.ordered_columns:
+            if column.key in self._capped_columns:
+                column.auto_width = True
+        self._capped_columns.clear()
+
         available = width - self._row_label_column_width
         used = sum(col.get_render_width(self) for col in self.ordered_columns if col.key != "title")
         remaining = available - used - 2 * self.cell_padding
+        if remaining < self._TITLE_MIN_WIDTH:
+            remaining += self._cap_flex_columns(self._TITLE_MIN_WIDTH - remaining)
         if remaining > 10:
             title_col.width = remaining
             title_col.auto_width = False

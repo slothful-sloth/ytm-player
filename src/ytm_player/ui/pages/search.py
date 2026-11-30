@@ -26,13 +26,18 @@ from ytm_player.utils.formatting import (
     copy_to_clipboard,
     extract_artist,
     normalize_tracks,
-    truncate,
 )
 
 if TYPE_CHECKING:
     from ytm_player.app._base import YTMHostBase
 
 logger = logging.getLogger(__name__)
+
+# Result panel id -> the item type ActionsPopup and the entity actions expect.
+_PANEL_ITEM_TYPES: dict[str, str] = {
+    "albums-panel": "album",
+    "artists-panel": "artist",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -89,6 +94,26 @@ class SearchResultPanel(Widget):
     SearchResultPanel ListView {
         height: 1fr;
         width: 1fr;
+    }
+
+    /* Each row: a title that takes the free width and ends in "…" when it
+       doesn't fit, then a right-aligned detail (year, subscribers). */
+    SearchResultPanel .result-row {
+        height: 1;
+        width: 1fr;
+    }
+
+    SearchResultPanel .result-title {
+        width: 1fr;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    SearchResultPanel .result-meta {
+        width: auto;
+        padding: 0 0 0 1;
+        text-align: right;
+        color: $text-muted;
     }
 
     SearchResultPanel .panel-empty {
@@ -211,43 +236,57 @@ class SearchResultPanel(Widget):
             return
 
         for item in self._items:
-            label = self._format_item(item)
-            list_view.append(ListItem(Label(label, markup=False)))
+            title, meta = self._format_parts(item)
+            row = Horizontal(
+                Label(title, classes="result-title", markup=False),
+                Label(meta, classes="result-meta", markup=False),
+                classes="result-row",
+            )
+            list_view.append(ListItem(row))
 
         count_label = self.query_one(".panel-count", Static)
         count_label.update(f"{len(self._items)} result{'s' if len(self._items) != 1 else ''}")
 
-    def _format_item(self, item: dict[str, Any]) -> str:
-        """Build a human-readable label for a result item."""
+    @staticmethod
+    def _format_parts(item: dict[str, Any]) -> tuple[str, str]:
+        """Split a result item into (title, detail) for the two row columns.
+
+        The title column takes the free width and is cut with "\u2026" by CSS
+        when it doesn't fit, so nothing is truncated here; the detail
+        (year, subscriber count) sits right-aligned after it.
+        """
         result_type = item.get("resultType", item.get("category", ""))
-        title = item.get("title") or item.get("name") or item.get("artist") or "Unknown"
+        # isolate_bidi: an RTL title must not reorder the suffix added after it.
+        title = isolate_bidi(
+            str(item.get("title") or item.get("name") or item.get("artist") or "Unknown")
+        )
+        detail = ""
 
         if result_type in ("album", "albums"):
             artist = extract_artist(item)
-            year = item.get("year", "")
-            suffix = f" - {artist}" if artist else ""
-            suffix += f" ({year})" if year else ""
-            return truncate(f"{title}{suffix}", 60)
+            if artist:
+                title += f" - {artist}"
+            detail = str(item.get("year") or "")
 
-        if result_type in ("artist", "artists"):
-            subs = item.get("subscribers", "")
-            suffix = f"  [{subs}]" if subs else ""
-            return truncate(f"{title}{suffix}", 60)
+        elif result_type in ("artist", "artists"):
+            detail = str(item.get("subscribers") or "")
 
-        if result_type == "artist_album":
+        elif result_type == "artist_album":
             # An artist's own discography: the artist is already known, so
-            # show year and release type (Single / EP) instead.
-            year = item.get("year", "")
+            # show the release type (Single / EP) after the title instead.
             release_type = item.get("type", "")
-            suffix = f" ({year})" if year else ""
             if release_type and release_type != "Album":
-                suffix += f" \u00b7 {release_type}"
-            # Truncate the title, then isolate it (after truncate, so the
-            # closing PDI survives), so an RTL title can't pull the suffix.
-            return isolate_bidi(truncate(title, 60 - len(suffix))) + suffix
+                title += f" \u00b7 {release_type}"
+            detail = str(item.get("year") or "")
 
-        # Fallback
-        return truncate(title, 60)
+        return title, detail
+
+    def highlighted_item(self) -> dict[str, Any] | None:
+        """The item under the list cursor, or None when nothing is highlighted."""
+        idx = self.query_one(ListView).index
+        if idx is not None and 0 <= idx < len(self._items):
+            return self._items[idx]
+        return None
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         """Forward item activation to parent."""
@@ -1169,6 +1208,25 @@ class SearchPage(Widget):
             logger.exception("Failed to load album %s in search", browse_id)
             self._update_loading("Couldn't load this album.")
 
+    def focused_entity(self) -> tuple[dict[str, Any], str] | None:
+        """The highlighted album or artist when its panel has focus.
+
+        Lets the app-level Add to Queue / Play Next keys act on an album
+        row the way they act on a song row. Returns ``(item, item_type)``,
+        with an empty item when the panel has focus but no row is
+        highlighted yet, or None when focus is anywhere else (e.g. the
+        Songs table).
+        """
+        node = self.app.focused
+        while node is not None and node is not self:
+            if isinstance(node, SearchResultPanel):
+                item_type = _PANEL_ITEM_TYPES.get(node.id or "")
+                if item_type is None:
+                    return None
+                return node.highlighted_item() or {}, item_type
+            node = node.parent
+        return None
+
     def on_search_result_panel_item_right_clicked(
         self, event: SearchResultPanel.ItemRightClicked
     ) -> None:
@@ -1179,12 +1237,7 @@ class SearchPage(Widget):
         panel_id = event.panel_id
         host = cast("YTMHostBase", self.app)
 
-        # Map panel ID to item type for ActionsPopup.
-        type_map = {
-            "albums-panel": "album",
-            "artists-panel": "artist",
-        }
-        item_type = type_map.get(panel_id, "track")
+        item_type = _PANEL_ITEM_TYPES.get(panel_id, "track")
 
         def _handle_action(action_id: str | None) -> None:
             if action_id is None:

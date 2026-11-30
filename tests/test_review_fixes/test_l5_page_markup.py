@@ -127,10 +127,12 @@ async def test_search_result_rows_show_as_typed() -> None:
         )
         await pilot.pause()
 
-        assert _list_texts(panel.query_one(ListView)) == [
-            "Hits [Deluxe] - Band (2020)",
-            f"{BAD_CLOSE}  [2K]",
-            f"{CLICK} (1999) · EP",
+        # Each row is a title label and a right-aligned detail label.
+        rows = panel.query_one(ListView).query(ListItem)
+        assert [_texts(row.query(Label)) for row in rows] == [
+            ["Hits [Deluxe] - Band", "2020"],
+            [BAD_CLOSE, "2K"],
+            [f"{CLICK} · EP", "1999"],
         ]
 
 

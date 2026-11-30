@@ -15,7 +15,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from textual.app import App, ComposeResult
-from textual.widgets import Label
+from textual.widgets import Label, ListView
 from textual.worker import WorkerCancelled, WorkerFailed, WorkerState
 
 from ytm_player.ui.pages.search import SearchPage, SearchResultPanel
@@ -151,8 +151,8 @@ async def test_selecting_an_artist_fills_albums_and_songs_in_place() -> None:
         albums = app.query_one("#albums-panel", SearchResultPanel)
         # Full discography (see-all list replaces the preview) plus singles.
         assert _panel_titles(albums) == ["First", "Second", "Single One"]
-        assert albums._format_item(albums._items[2]) == "Single One · Single"
-        assert albums._format_item(albums._items[0]) == "First (2001)"
+        assert albums._format_parts(albums._items[2]) == ("Single One · Single", "")
+        assert albums._format_parts(albums._items[0]) == ("First", "2001")
         assert _title(app, "#albums-panel .panel-title") == "Albums · Artist"
 
         # The preview was replaced by the full songs list.
@@ -296,4 +296,63 @@ async def test_rtl_names_are_isolated_from_the_surrounding_text() -> None:
         assert _title(app, "#albums-panel .panel-title") == f"Albums · {FSI}فيروز{PDI}"
         assert _title(app, "#songs-title") == f"Songs · {FSI}فيروز{PDI}"
         albums = app.query_one("#albums-panel", SearchResultPanel)
-        assert albums._format_item(albums._items[0]) == f"{FSI}عمر{PDI} (2001)"
+        assert albums._format_parts(albums._items[0]) == (f"{FSI}عمر{PDI}", "2001")
+
+
+class _PanelHost(App[None]):
+    def compose(self) -> ComposeResult:
+        yield SearchResultPanel("Albums", id="albums-panel")
+
+
+LONG_TITLE = "Kiss Me, Kate (1987 Royal Shakespeare Company Cast Recording) " * 2
+
+
+async def test_album_rows_put_the_year_in_its_own_right_aligned_column() -> None:
+    """The title takes the free width and ends in "…"; the year stays whole."""
+    for width in (60, 120):
+        app = _PanelHost()
+        async with app.run_test(size=(width, 10)) as pilot:
+            panel = app.query_one(SearchResultPanel)
+            panel.load_items([{"category": "artist_album", "title": LONG_TITLE, "year": "2021"}])
+            await pilot.pause()
+
+            title = panel.query_one(".result-title", Label)
+            year = panel.query_one(".result-meta", Label)
+            assert str(year.render()) == "2021"
+            # Right-aligned: the year ends at the right edge of the row.
+            row = panel.query_one(".result-row")
+            assert year.region.right == row.region.right
+            # The title fills everything left of the year, scaling with the window.
+            assert title.region.width == row.region.width - year.region.width
+            assert title.region.width > width // 3
+            line = "".join(s.text for s in title.render_lines(title.region.reset_offset))
+            assert line.rstrip().endswith("…")
+
+
+async def test_focused_entity_names_the_highlighted_album_only_while_focused() -> None:
+    app = _Host()
+    async with app.run_test() as pilot:
+        page = await _searched(app, pilot)
+        assert page.focused_entity() is None
+
+        albums = app.query_one("#albums-panel", SearchResultPanel)
+        album_list = albums.query_one(ListView)
+        album_list.focus()
+        await pilot.pause()
+        # Focused, but no row highlighted yet: an empty item, not None, so
+        # the queue keys warn instead of falling back to the playing track.
+        assert page.focused_entity() == ({}, "album")
+
+        album_list.index = 0
+        await pilot.pause()
+        assert page.focused_entity() == (SEARCH_ALBUMS[0], "album")
+
+        artist_list = app.query_one("#artists-panel", SearchResultPanel).query_one(ListView)
+        artist_list.focus()
+        artist_list.index = 0
+        await pilot.pause()
+        assert page.focused_entity() == (SEARCH_ARTISTS[0], "artist")
+
+        app.query_one("#songs-table").focus()
+        await pilot.pause()
+        assert page.focused_entity() is None
