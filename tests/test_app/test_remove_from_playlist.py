@@ -18,13 +18,14 @@ SOURCE = {"video_id": "song", "title": "Taken from this playlist", "setVideoId":
 
 def _host() -> MagicMock:
     host = MagicMock()
-    host._current_page_kwargs = {"playlist_id": "PL-SAME"}
     host.ytmusic.remove_playlist_items = AsyncMock(return_value="success")
+    host._playlist_showing = MagicMock(return_value=None)
+    host._change_playlist_count = AsyncMock()
     return host
 
 
 async def _remove(host: MagicMock, row: dict) -> None:
-    await TrackActionsMixin._remove_track_from_playlist.__get__(host)(row)
+    await TrackActionsMixin._remove_track_from_playlist.__get__(host)(row, "PL-SAME")
 
 
 async def test_an_appended_row_without_a_response_id_asks_for_a_reload():
@@ -48,3 +49,12 @@ async def test_an_appended_row_is_removed_by_the_id_the_response_assigned():
     host.ytmusic.remove_playlist_items.assert_awaited_once_with(
         "PL-SAME", [{"videoId": "song", "setVideoId": "APPENDED-ROW"}]
     )
+
+
+async def test_a_removed_row_lowers_the_playlist_count():
+    row = dict(SOURCE)
+    host = _host()
+
+    await _remove(host, row)
+
+    host._change_playlist_count.assert_awaited_once_with("PL-SAME", -1)

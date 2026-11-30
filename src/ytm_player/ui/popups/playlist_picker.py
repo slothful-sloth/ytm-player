@@ -417,24 +417,21 @@ class PlaylistPicker(BasePopup[str | None]):
             status.update("Error")
             self._release()
 
-    async def _refresh_sidebar(self) -> None:
-        """Full sidebar refresh: a new playlist isn't in the cached items yet."""
+    async def _refresh_playlist_list(self) -> None:
+        """Refetch the Library's playlist list: a new playlist isn't in it yet."""
         try:
-            from ytm_player.ui.sidebars.playlist_sidebar import PlaylistSidebar
-
-            ps = self.app.query_one("#playlist-sidebar", PlaylistSidebar)
-            await ps.refresh_playlists()
+            await cast("YTMHostBase", self.app)._refresh_library_playlists()
         except Exception:
-            logger.exception("Sidebar refresh failed after create")
+            logger.exception("Playlist list refresh failed after create")
 
     async def _finish_created_empty(self, playlist_id: str, name: str) -> None:
         """Declined the duplicate prompt after creating: the playlist exists, empty.
 
-        Say so and show it in the sidebar. Nothing was added, so it is not
+        Say so and show it in the Library's playlist list. Nothing was added, so it is not
         recorded as a recent target and the picker closes with ``None`` (the
         caller keeps its marks).
         """
-        await self._refresh_sidebar()
+        await self._refresh_playlist_list()
         self.notify(f"Created '{name}' with nothing added", severity="information", markup=False)
         self.dismiss(None)
 
@@ -442,20 +439,13 @@ class PlaylistPicker(BasePopup[str | None]):
         """The completion path after tracks landed in a newly created playlist."""
         try:
             _record_recent(playlist_id)
-            await self._refresh_sidebar()
+            await self._refresh_playlist_list()
 
-            # Update library page header if the target playlist is currently open.
+            # Update the playlist header if the target playlist is open.
             try:
-                from ytm_player.ui.pages.playlist import PlaylistPage
-                from ytm_player.utils.formatting import strip_vl_prefix
-
-                host = cast("YTMHostBase", self.app)
-                current_pid = host._current_page_kwargs.get("playlist_id", "")
-                if host._current_page == "playlist" and strip_vl_prefix(
-                    current_pid
-                ) == strip_vl_prefix(playlist_id):
-                    library = self.app.query_one(PlaylistPage)
-                    library.update_track_count(+len(self.video_ids))
+                view = cast("YTMHostBase", self.app)._playlist_showing(playlist_id)
+                if view is not None:
+                    view.update_track_count(+len(self.video_ids))
             except Exception:
                 logger.exception("Library track count update failed")
 
@@ -573,33 +563,26 @@ class PlaylistPicker(BasePopup[str | None]):
 
             _record_recent(playlist_id)
 
-            # Optimistic sidebar count update — before next library reload.
+            # Optimistic count update in the Library's playlist list.
             try:
-                from ytm_player.ui.sidebars.playlist_sidebar import LibraryPanel
-
-                panel = self.app.query_one("#ps-playlists", LibraryPanel)
-                panel.update_item_count(playlist_id, +len(self.video_ids))
+                await cast("YTMHostBase", self.app)._change_playlist_count(
+                    playlist_id, +len(self.video_ids)
+                )
             except Exception:
-                logger.exception("Sidebar count update failed")
+                logger.exception("Playlist count update failed")
 
             # Append tracks to the table and update header if playlist is open.
             try:
-                from ytm_player.ui.pages.playlist import PlaylistPage
                 from ytm_player.ui.widgets.track_table import TrackTable
-                from ytm_player.utils.formatting import strip_vl_prefix
 
-                host = cast("YTMHostBase", self.app)
-                current_pid = host._current_page_kwargs.get("playlist_id", "")
-                if host._current_page == "playlist" and strip_vl_prefix(
-                    current_pid
-                ) == strip_vl_prefix(playlist_id):
-                    library = self.app.query_one(PlaylistPage)
+                library = cast("YTMHostBase", self.app)._playlist_showing(playlist_id)
+                if library is not None:
                     if len(set(self.video_ids)) != len(self.video_ids):
                         # Two copies of one video were added. The response
                         # maps videoId -> setVideoId, one per video, so the
                         # copies can't be told apart; reload rather than
                         # stamp both rows with the same setVideoId.
-                        library.reload(current_pid)
+                        library.reload(library.active_playlist_id)
                     elif self.tracks:
                         table = library.query_one("#library-tracks", TrackTable)
                         table.append_tracks(

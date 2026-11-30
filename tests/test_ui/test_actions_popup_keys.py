@@ -80,6 +80,9 @@ class _Host(KeyHandlingMixin, TrackActionsMixin, App):
         self._current_page = "library"
         self._current_page_kwargs: dict[str, Any] = {}
 
+    def _playlist_of_track(self, track: dict) -> str | None:
+        return None  # no playlist is open in these tests
+
     def get_css_variables(self) -> dict[str, str]:
         variables = super().get_css_variables()
         variables["selected-item"] = "#3a3a3a"

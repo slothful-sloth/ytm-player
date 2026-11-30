@@ -40,8 +40,6 @@ def _fresh_session_host():
     h.settings = MagicMock()
     h.settings.playback.default_volume = 80
     h.query_one = MagicMock()
-    h._sidebar_per_page = {}
-    h._sidebar_default = True
     h._lyrics_sidebar_open = False
     h._active_library_playlist_id = None
     h._pending_resume_video_id = None
@@ -51,28 +49,25 @@ def _fresh_session_host():
     return h
 
 
-class TestSidebarStateMigration:
-    """Before the Library browser, "library" meant the playlist view."""
+class TestRemovedSidebarState:
+    """The playlist sidebar is gone; its saved visibility is ignored."""
 
-    async def _restore(self, tmp_path, monkeypatch, state: dict) -> object:
+    async def test_old_sidebar_keys_load_without_error(self, tmp_path, monkeypatch):
         h = _fresh_session_host()
         target = tmp_path / "session.json"
-        target.write_text(json.dumps({"schema_version": 1, **state}), encoding="utf-8")
+        state = {
+            "schema_version": 1,
+            "volume": 42,
+            "sidebar_per_page": {"library": False},
+            "page_sidebars": {"queue": True},
+        }
+        target.write_text(json.dumps(state), encoding="utf-8")
         monkeypatch.setattr("ytm_player.config.paths.SESSION_STATE_FILE", target, raising=False)
+
         await h._restore_session_state()
-        return h
 
-    async def test_old_key_moves_library_to_playlist(self, tmp_path, monkeypatch):
-        h = await self._restore(
-            tmp_path, monkeypatch, {"sidebar_per_page": {"library": False, "queue": True}}
-        )
-        assert h._sidebar_per_page == {"playlist": False, "queue": True}
-
-    async def test_new_key_is_taken_as_saved(self, tmp_path, monkeypatch):
-        h = await self._restore(
-            tmp_path, monkeypatch, {"page_sidebars": {"library": True, "playlist": False}}
-        )
-        assert h._sidebar_per_page == {"library": True, "playlist": False}
+        h.player.set_volume.assert_awaited_once_with(42)
+        assert not hasattr(h, "_sidebar_per_page")
 
 
 class TestRestoreSessionResilience:
@@ -447,8 +442,6 @@ def _sequence_host(tmp_path, monkeypatch, *, resume_on_launch: bool):
     h.run_worker = MagicMock()
     h.set_timer = MagicMock()
     h.query_one = MagicMock(side_effect=Exception("no widget in test"))
-    h._sidebar_per_page = {}
-    h._sidebar_default = True
     h._lyrics_sidebar_open = False
     h._active_library_playlist_id = None
     h._pending_resume_video_id = None
@@ -658,7 +651,7 @@ class TestSaveSessionFailureVisibility:
         h = _save_session_host(tmp_path)
         h.notify = MagicMock()
         # A custom object slipped into the persisted state won't serialise.
-        h._sidebar_per_page = {"library": object()}
+        h._get_transliteration_state = lambda: object()
         target = tmp_path / "session.json"
         monkeypatch.setattr("ytm_player.config.paths.SESSION_STATE_FILE", target, raising=False)
 

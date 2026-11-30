@@ -45,6 +45,9 @@ class _Host(TrackActionsMixin, App[None]):
         self._current_page = "search"
         self._current_page_kwargs = {}
 
+    def _playlist_of_track(self, track: dict) -> str | None:
+        return None  # no playlist is open in these tests
+
     def get_css_variables(self) -> dict[str, str]:
         variables = super().get_css_variables()
         variables["selected-item"] = "#3a3a3a"

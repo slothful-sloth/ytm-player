@@ -104,10 +104,22 @@ def format_entity_parts(item: dict[str, Any]) -> tuple[str, str]:
 # The table
 # ---------------------------------------------------------------------------
 
-_COLUMN_LABELS = {"title": "Title", "artist": "Artist", "year": "Year"}
+_COLUMN_LABELS = {"title": "Title", "artist": "Artist", "year": "Year", "count": "Tracks"}
+
+
+def item_key(item: dict[str, Any]) -> str:
+    """The id a row is found by: an album's or artist's browseId, a playlist's id."""
+    return str(item.get("browseId") or item.get("playlistId") or "")
+
+
+def _count_text(item: dict[str, Any]) -> str:
+    count = item.get("count")
+    return "" if count is None else str(count)
 
 
 def _cell(item: dict[str, Any], column: str) -> Text:
+    if column == "count":
+        return Text(_count_text(item), justify="right", no_wrap=True)
     if column == "artist":
         return Text(isolate_bidi(extract_artist(item)), no_wrap=True, overflow="ellipsis")
     if column == "year":
@@ -184,6 +196,12 @@ class EntityTable(DataTable):
         widths: dict[str, int] = {}
         if "year" in self._column_keys:
             widths["year"] = self._YEAR_WIDTH
+        if "count" in self._column_keys:
+            widths["count"] = max(
+                (len(_count_text(i)) for i in self._rows), default=len(_COLUMN_LABELS["count"])
+            )
+            if self.show_header:
+                widths["count"] = max(widths["count"], len(_COLUMN_LABELS["count"]))
         if "artist" in self._column_keys:
             longest = max(
                 (len(extract_artist(i)) for i in self._rows), default=len(_COLUMN_LABELS["artist"])
@@ -240,7 +258,9 @@ class EntityTable(DataTable):
 # The panel
 # ---------------------------------------------------------------------------
 
-SORT_LABELS = {"shuffle": "⤨ Shuffle", "alpha": "A–Z", "date": "Date"}
+# "default" keeps the order the items were loaded in; for playlists that is
+# YouTube Music's own, most recently used or changed first.
+SORT_LABELS = {"shuffle": "⤨ Shuffle", "alpha": "A–Z", "date": "Date", "default": "Recent"}
 
 
 class EntityPanel(Widget):
@@ -270,6 +290,16 @@ class EntityPanel(Widget):
         text-style: bold;
         text-wrap: nowrap;
         text-overflow: ellipsis;
+    }
+    EntityPanel .panel-action {
+        width: auto;
+        height: 1;
+        padding: 0 1;
+        margin: 0 1 0 0;
+        color: $primary;
+    }
+    EntityPanel .panel-action:hover {
+        background: $primary 30%;
     }
     EntityPanel .sort-option {
         width: auto;
@@ -321,6 +351,14 @@ class EntityPanel(Widget):
             self.item_data = item_data
             self.panel_id = panel_id
 
+    class ActionClicked(Message):
+        """A title-line button (one of *actions*) was clicked."""
+
+        def __init__(self, panel_id: str, action: str) -> None:
+            super().__init__()
+            self.panel_id = panel_id
+            self.action = action
+
     class SortChanged(Message):
         """The user picked a sort or shuffled again."""
 
@@ -340,6 +378,7 @@ class EntityPanel(Widget):
         seed: int | None = None,
         show_header: bool = False,
         nouns: tuple[str, str] = ("item", "items"),
+        actions: tuple[tuple[str, str], ...] = (),
         id: str | None = None,
         classes: str | None = None,
     ) -> None:
@@ -351,6 +390,7 @@ class EntityPanel(Widget):
         self.seed = seed if seed is not None else random.randrange(2**31)
         self._show_header = show_header
         self._nouns = nouns
+        self._actions = actions
         self._source_items: list[dict[str, Any]] = []
         self._filter = ""
         self._message = ""
@@ -358,6 +398,10 @@ class EntityPanel(Widget):
     def compose(self) -> ComposeResult:
         with Horizontal(classes="panel-header"):
             yield Label(self._title, classes="panel-title", markup=False)
+            for action, label in self._actions:
+                yield Static(
+                    label, classes="panel-action", id=f"{self.id}-action-{action}", markup=False
+                )
             for option in self._sort_options:
                 yield Static(
                     SORT_LABELS[option],
@@ -444,12 +488,12 @@ class EntityPanel(Widget):
         if 0 <= row < table.row_count:
             table.move_cursor(row=row, animate=False)
 
-    def move_cursor_to(self, browse_id: str | None) -> bool:
-        """Put the cursor on the row whose ``browseId`` is *browse_id*."""
-        if not browse_id:
+    def move_cursor_to(self, key: str | None) -> bool:
+        """Put the cursor on the row whose ``item_key`` is *key*."""
+        if not key:
             return False
         for row, item in enumerate(self.shown_items):
-            if item.get("browseId") == browse_id:
+            if item_key(item) == key:
                 self.move_cursor(row)
                 return True
         return False
@@ -472,7 +516,14 @@ class EntityPanel(Widget):
 
     def on_click(self, event: events.Click) -> None:
         widget = event.widget
-        if event.button != 1 or widget is None or not widget.has_class("sort-option"):
+        if event.button != 1 or widget is None:
+            return
+        if widget.has_class("panel-action"):
+            event.stop()
+            action = (widget.id or "").rsplit("-action-", 1)[-1]
+            self.post_message(self.ActionClicked(self.id or "", action))
+            return
+        if not widget.has_class("sort-option"):
             return
         event.stop()
         option = (widget.id or "").rsplit("-sort-", 1)[-1]

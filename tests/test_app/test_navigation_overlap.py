@@ -15,7 +15,8 @@ from textual.message import Message
 from textual.widgets import Static
 
 from ytm_player.app._navigation import NavigationMixin
-from ytm_player.app._sidebar import SidebarMixin
+from ytm_player.app._playlists import PlaylistsMixin
+from ytm_player.services.library_cache import LibraryCache
 
 
 class _OpenBrowse(Message):
@@ -43,8 +44,6 @@ class _Host(NavigationMixin, App):
         self._forward_stack = []
         self._page_state_cache = {}
         self._active_library_playlist_id = None
-        self._sidebar_per_page = {}
-        self._sidebar_default = True
         self._lyrics_sidebar_open = False
         self._context_seq = 0
         self._active_pane = "content"
@@ -57,9 +56,6 @@ class _Host(NavigationMixin, App):
 
     def _create_page(self, page_name: str, **kwargs: Any) -> _Page:
         return _Page(page_name, id=f"page-{page_name}")
-
-    def _apply_playlist_sidebar(self, visible: bool) -> None:
-        pass
 
     def _apply_lyrics_sidebar(self, visible: bool) -> None:
         pass
@@ -148,25 +144,18 @@ class _StatePage(Static):
             await app.release_mount.wait()
 
 
-class _FakeSidebar:
-    def query_one(self, selector: str, widget_type: type) -> Any:
-        return self
-
-    def remove_item(self, playlist_id: str) -> None:
-        pass
-
-
 class _FakeYTMusic:
     async def delete_playlist(self, playlist_id: str) -> str:
         return "success"
 
 
-class _DeleteHost(_Host):
+class _DeleteHost(PlaylistsMixin, _Host):
     """The real playlist-delete flow over the real navigation."""
 
-    def __init__(self) -> None:
+    def __init__(self, tmp_path) -> None:
         super().__init__()
         self.ytmusic = _FakeYTMusic()
+        self.library_cache = LibraryCache(tmp_path / "library_cache.json")
         self.hold_mount = False
         self.mount_entered = asyncio.Event()
         self.release_mount = asyncio.Event()
@@ -174,51 +163,50 @@ class _DeleteHost(_Host):
     def _create_page(self, page_name: str, **kwargs: Any) -> _StatePage:  # type: ignore[override]
         return _StatePage(page_name, kwargs)
 
-    def query_one(self, selector: Any, *args: Any, **kwargs: Any) -> Any:  # type: ignore[override]
-        if selector == "#playlist-sidebar":
-            return _FakeSidebar()
-        return super().query_one(selector, *args, **kwargs)
+    def _library_page(self) -> Any:
+        return None
+
+    def _open_playlist_view(self) -> Any:
+        return None
 
     def notify(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
         pass
 
 
-async def test_deleting_a_playlist_during_a_page_switch_keeps_it_out_of_history():
-    app = _DeleteHost()
+async def test_deleting_a_playlist_during_a_page_switch_keeps_it_out_of_history(tmp_path):
+    app = _DeleteHost(tmp_path)
     async with app.run_test():
         await app.navigate_to("search")
         await app.navigate_to("context", context_type="playlist", context_id="PL_DEAD")
-        await app.navigate_to("playlist", playlist_id="PL_DEAD")
+        await app.navigate_to("library", tab="playlists", playlist_id="PL_DEAD")
 
         # Back to the playlist's context page, held mid-mount.
         app.hold_mount = True
         back = asyncio.create_task(app.navigate_to("back"))
         await app.mount_entered.wait()
         delete = asyncio.create_task(
-            SidebarMixin._delete_sidebar_playlist(
-                app,  # type: ignore[arg-type]
-                {"playlistId": "PL_DEAD", "title": "Dead"},
-            )
+            app._delete_playlist({"playlistId": "PL_DEAD", "title": "Dead"})
         )
         await asyncio.sleep(0.05)
         app.release_mount.set()
         await back
         await asyncio.wait_for(delete, timeout=3)
 
-        # The delete acted on the page Back opened, and purged after it.
-        assert app._current_page == "playlist"
-        assert app._current_page_kwargs == {"playlist_id": None}
+        # The delete acted on the page Back opened (the dead playlist's
+        # context page, left for the Playlists tab), and purged after it.
+        assert app._current_page == "library"
+        assert app._current_page_kwargs == {"tab": "playlists"}
         history = app._nav_stack + app._forward_stack
         assert all("PL_DEAD" not in str(kwargs) for _, kwargs in history)
 
 
-async def test_deleting_a_playlist_during_two_quick_backs_keeps_it_out_of_history():
+async def test_deleting_a_playlist_during_two_quick_backs_keeps_it_out_of_history(tmp_path):
     """A second Back can start before the delete resumes; the delete waits for it too."""
-    app = _DeleteHost()
+    app = _DeleteHost(tmp_path)
     async with app.run_test():
         await app.navigate_to("search")
         await app.navigate_to("context", context_type="playlist", context_id="PL_DEAD")
-        await app.navigate_to("playlist", playlist_id="PL_DEAD")
+        await app.navigate_to("library", tab="playlists", playlist_id="PL_DEAD")
         await app.navigate_to("queue")
 
         async def two_backs() -> None:
@@ -229,16 +217,13 @@ async def test_deleting_a_playlist_during_two_quick_backs_keeps_it_out_of_histor
         backs = asyncio.create_task(two_backs())
         await app.mount_entered.wait()
         delete = asyncio.create_task(
-            SidebarMixin._delete_sidebar_playlist(
-                app,  # type: ignore[arg-type]
-                {"playlistId": "PL_DEAD", "title": "Dead"},
-            )
+            app._delete_playlist({"playlistId": "PL_DEAD", "title": "Dead"})
         )
         await asyncio.sleep(0.05)
         app.release_mount.set()
         await asyncio.wait_for(asyncio.gather(backs, delete), timeout=3)
 
-        assert app._current_page == "playlist"
-        assert app._current_page_kwargs == {"playlist_id": None}
+        assert app._current_page == "library"
+        assert app._current_page_kwargs == {"tab": "playlists"}
         history = app._nav_stack + app._forward_stack
         assert all("PL_DEAD" not in str(kwargs) for _, kwargs in history)

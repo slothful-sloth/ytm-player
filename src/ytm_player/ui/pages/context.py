@@ -646,12 +646,9 @@ class ContextPage(TrackFilterHost, Widget):
             except Exception:
                 pass
             try:
-                from ytm_player.ui.sidebars.playlist_sidebar import PlaylistSidebar
-
-                ps = self.app.query_one("#playlist-sidebar", PlaylistSidebar)
-                await ps.refresh_playlists()
+                await self.app._refresh_library_playlists()  # type: ignore[attr-defined]
             except Exception:
-                pass
+                logger.exception("Failed to refresh the playlist list after adding to library")
         else:
             suffix = mutation_failure_suffix(result)
             self.app.notify(f"Failed to add to library — {suffix}", severity="error", timeout=4)

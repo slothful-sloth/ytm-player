@@ -5,7 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from ytm_player.services.queue import QueueManager
-from ytm_player.ui.pages.playlist import PlaylistPage
+from ytm_player.ui.pages.playlist import PlaylistView
 
 
 def _page(queue_context: str) -> MagicMock:
@@ -26,7 +26,7 @@ def _page(queue_context: str) -> MagicMock:
 def test_locking_the_playing_playlist_forces_shuffle_and_refreshes():
     page = _page("PL1")
 
-    PlaylistPage._toggle_shuffle_lock(page)
+    PlaylistView._toggle_shuffle_lock(page)
 
     host = page.app
     host.shuffle_prefs.set.assert_called_once_with("PL1", True)
@@ -37,7 +37,7 @@ def test_locking_the_playing_playlist_forces_shuffle_and_refreshes():
 def test_locking_another_playlist_leaves_the_queue_alone():
     page = _page("PL2")
 
-    PlaylistPage._toggle_shuffle_lock(page)
+    PlaylistView._toggle_shuffle_lock(page)
 
     host = page.app
     host.shuffle_prefs.set.assert_called_once_with("PL1", True)

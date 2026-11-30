@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 # Valid page names.
 PAGE_NAMES = (
     "library",
-    "playlist",
     "search",
     "context",
     "browse",
@@ -34,14 +33,6 @@ PAGE_NAMES = (
 )
 
 _MAX_NAV_STACK = 20
-
-
-def sidebar_default_for(page_name: str, default: bool) -> bool:
-    """Whether the playlist sidebar shows on *page_name* until toggled there.
-
-    The Library page has its own section menu, so it starts without one.
-    """
-    return False if page_name == "library" else default
 
 
 # ── Placeholder page widget ─────────────────────────────────────────
@@ -208,12 +199,6 @@ class NavigationMixin(YTMHostBase):
         if not kwargs and page_name in self._page_state_cache:
             kwargs = dict(self._page_state_cache[page_name])
 
-        # A playlist visit without a playlist opens the last played one. Put
-        # it in kwargs so _current_page_kwargs names the playlist on screen.
-        if page_name == "playlist" and not kwargs.get("playlist_id"):
-            if self._active_library_playlist_id:
-                kwargs = {**kwargs, "playlist_id": self._active_library_playlist_id}
-
         container = self.query_one("#main-content", Container)
 
         # remove_children and mount are async; must await them.
@@ -248,12 +233,6 @@ class NavigationMixin(YTMHostBase):
         except Exception:
             logger.exception("Failed to update header back/forward button visibility")
 
-        # Apply per-page playlist sidebar visibility.
-        sidebar_visible = self._sidebar_per_page.get(
-            page_name, sidebar_default_for(page_name, self._sidebar_default)
-        )
-        self._apply_playlist_sidebar(sidebar_visible)
-
         # Apply global lyrics sidebar visibility.
         self._apply_lyrics_sidebar(self._lyrics_sidebar_open)
 
@@ -262,25 +241,31 @@ class NavigationMixin(YTMHostBase):
     def _purge_playlist_nav_state(self, dead_ids: set[str]) -> None:
         """Drop cached/stacked navigation state referencing a deleted playlist.
 
-        Without this, a bare visit to the playlist page (empty kwargs → cached
-        state applied) would reopen the deleted playlist.
+        Without this, a later visit to the Library's Playlists tab (cached
+        state applied) would reopen the deleted playlist, and Back could
+        return to its context page.
         """
-        # navigate_to falls back to this id on a bare Library visit.
+        # The Playlists tab falls back to this id when it has nothing open.
         if self._active_library_playlist_id in dead_ids:
             self._active_library_playlist_id = None
-        playlist_state = self._page_state_cache.get("playlist")
-        if playlist_state and playlist_state.get("playlist_id") in dead_ids:
-            del self._page_state_cache["playlist"]
+
+        def _forget(kw: dict) -> dict:
+            # Library state names its open playlist; the rest of it stays.
+            if kw.get("playlist_id") in dead_ids:
+                kw = {k: v for k, v in kw.items() if k not in ("playlist_id", "playlist_row")}
+            return kw
 
         def _is_dead(kw: dict) -> bool:
-            # Playlist page entries carry playlist_id; playlist context pages
-            # (opened from search/browse) carry context_type + context_id.
-            if kw.get("playlist_id") in dead_ids:
-                return True
+            # Playlist context pages (opened from search/browse) carry
+            # context_type + context_id.
             return kw.get("context_type") == "playlist" and kw.get("context_id") in dead_ids
 
-        self._nav_stack = [(name, kw) for name, kw in self._nav_stack if not _is_dead(kw)]
-        self._forward_stack = [(name, kw) for name, kw in self._forward_stack if not _is_dead(kw)]
+        for name, state in list(self._page_state_cache.items()):
+            self._page_state_cache[name] = _forget(state)
+        self._nav_stack = [(n, _forget(kw)) for n, kw in self._nav_stack if not _is_dead(kw)]
+        self._forward_stack = [
+            (n, _forget(kw)) for n, kw in self._forward_stack if not _is_dead(kw)
+        ]
 
         # The purge may have emptied a stack — refresh the header buttons so
         # a stale back/forward control doesn't stay clickable.
@@ -300,14 +285,12 @@ class NavigationMixin(YTMHostBase):
         from ytm_player.ui.pages.help import HelpPage
         from ytm_player.ui.pages.library import LibraryPage
         from ytm_player.ui.pages.liked_songs import LikedSongsPage
-        from ytm_player.ui.pages.playlist import PlaylistPage
         from ytm_player.ui.pages.queue import QueuePage
         from ytm_player.ui.pages.recently_played import RecentlyPlayedPage
         from ytm_player.ui.pages.search import SearchPage
 
         page_map: dict[str, type[Widget]] = {
             "library": LibraryPage,
-            "playlist": PlaylistPage,
             "search": SearchPage,
             "context": ContextPage,
             "browse": BrowsePage,

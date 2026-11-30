@@ -29,6 +29,7 @@ from ytm_player.app._mpris import MPRISMixin
 from ytm_player.app._navigation import PAGE_NAMES, NavigationMixin
 from ytm_player.app._ownership import PlaybackOwnership
 from ytm_player.app._playback import PlaybackMixin, _ActivePrefetch, _LocalHistoryClaim
+from ytm_player.app._playlists import PlaylistsMixin
 from ytm_player.app._session import SessionMixin
 from ytm_player.app._sidebar import SidebarMixin
 from ytm_player.app._track_actions import TrackActionsMixin
@@ -57,7 +58,6 @@ from ytm_player.ui.header_bar import HeaderBar
 from ytm_player.ui.playback_bar import FooterBar, PlaybackBar
 from ytm_player.ui.selection_info_bar import SelectionInfoBar
 from ytm_player.ui.sidebars.lyrics_sidebar import LyricsSidebar
-from ytm_player.ui.sidebars.playlist_sidebar import PlaylistSidebar
 from ytm_player.ui.theme import DEFAULT_LYRIC_CURRENT, ThemeColors, get_theme
 
 logger = logging.getLogger(__name__)
@@ -117,6 +117,7 @@ class YTMPlayerApp(
     KeyHandlingMixin,
     SessionMixin,
     SidebarMixin,
+    PlaylistsMixin,
     TrackActionsMixin,
     MPRISMixin,
     IPCMixin,
@@ -323,14 +324,11 @@ class YTMPlayerApp(
         # IPC server for CLI command channel.
         self._ipc_server: IPCServer | None = None
 
-        # Sidebar state: per-page playlist sidebar visibility and global lyrics toggle.
-        # Default True for all pages -- user can toggle off per-view.
-        self._sidebar_default: bool = True
-        self._sidebar_per_page: dict[str, bool] = {}
+        # Lyrics sidebar: one global toggle.
         self._lyrics_sidebar_open: bool = False
 
         # Active pane for keyboard focus traversal (Ctrl+w h/l/w). One of
-        # "content" (default), "playlists", or "lyrics". Drives which widget
+        # "content" (default) or "lyrics". Drives which widget
         # movement/select/filter actions are routed to. Reset to "content"
         # on every page navigation.
         self._active_pane: str = "content"
@@ -604,7 +602,6 @@ class YTMPlayerApp(
             yield PlaybackBar(id="playback-bar")
             yield FooterBar(id="app-footer")
         with Horizontal(id="app-body"):
-            yield PlaylistSidebar(id="playlist-sidebar")
             yield Container(id="main-content")
             yield LyricsSidebar(id="lyrics-sidebar", classes="hidden")
 
@@ -831,13 +828,6 @@ class YTMPlayerApp(
             header.set_lyrics_dimmed(True)
         except Exception:
             pass
-
-        # Load playlist sidebar data.
-        try:
-            ps = self.query_one("#playlist-sidebar", PlaylistSidebar)
-            await ps.ensure_loaded()
-        except Exception:
-            logger.debug("Failed to load playlist sidebar on mount", exc_info=True)
 
         # Navigate to startup page.
         startup = self.settings.general.startup_page

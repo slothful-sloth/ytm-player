@@ -14,6 +14,7 @@ from textual.widgets import Input, Label, Static
 
 from ytm_player.config.keymap import Action
 from ytm_player.ui.track_filter import TRACK_FILTER_CSS, TrackFilterHost
+from ytm_player.ui.widgets.library_tabs import LibraryTabs
 from ytm_player.ui.widgets.track_table import TrackTable
 from ytm_player.utils.formatting import normalize_tracks
 
@@ -95,6 +96,7 @@ class LikedSongsPage(TrackFilterHost, Widget):
         self._load_failed = False
 
     def compose(self) -> ComposeResult:
+        yield LibraryTabs("liked")
         with Vertical(id="liked-header", classes="liked-header"):
             with Horizontal(classes="liked-header-row"):
                 yield Label("Liked Songs", classes="liked-header-title")

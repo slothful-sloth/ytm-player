@@ -1,4 +1,4 @@
-"""Playlist page: one playlist's tracks, opened from the playlist sidebar."""
+"""Playlist view: one playlist's tracks, the right panel of the Library's Playlists tab."""
 
 from __future__ import annotations
 
@@ -23,19 +23,19 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class PlaylistPage(TrackFilterHost, Widget):
-    """Playlist content area — displays tracks for the selected playlist.
+class PlaylistView(TrackFilterHost, Widget):
+    """One playlist's header and tracks.
 
-    The playlist sidebar has been extracted to PlaylistSidebar (persistent).
-    This page receives a ``playlist_id`` kwarg from navigation and loads
-    the corresponding tracks inline.
+    The Library page shows it next to the list of playlists and calls
+    ``reload`` with the playlist to show. Only one is mounted at a time, so
+    the app finds the open playlist with ``query(PlaylistView)``.
     """
 
     _filter_table_id = "#library-tracks"
 
     DEFAULT_CSS = (
         """
-    PlaylistPage {
+    PlaylistView {
         height: 1fr;
         width: 1fr;
     }
@@ -138,10 +138,12 @@ class PlaylistPage(TrackFilterHost, Widget):
         self._cached_owner: str = "Unknown"
         self._cached_year: int | str | None = None
         self._cached_privacy: str = ""
+        # Whether a finished load moves the keyboard to the track list.
+        self._focus_on_load = True
 
     def compose(self) -> ComposeResult:
         yield Vertical(id="content-header")
-        yield Static("Select a playlist from the sidebar", id="empty-state")
+        yield Static("Select a playlist", id="empty-state")
         yield Static("Loading...", id="loading-state")
         yield TrackTable(show_album=True, id="library-tracks")
         yield Input(placeholder="/ Filter tracks...", id="track-filter", classes="track-filter")
@@ -176,12 +178,24 @@ class PlaylistPage(TrackFilterHost, Widget):
     # First batch size for progressive playlist loading.
     _FIRST_BATCH = 300
 
-    def reload(self, playlist_id: str) -> None:
+    @property
+    def active_playlist_id(self) -> str | None:
+        return self._active_playlist_id
+
+    def reload(
+        self, playlist_id: str, *, focus: bool = True, cursor_row: int | None = None
+    ) -> None:
         """Load *playlist_id* as this page's worker.
 
         Supersedes the load in flight and its tail fetch, so the tracks a
         previous load was still fetching are never appended to this one.
+        *focus* moves the keyboard to the tracks once they are shown; a load
+        started by the Library's cursor resting on a playlist leaves it.
         """
+        self._focus_on_load = focus
+        if cursor_row is not None:
+            self._restore_cursor_row = cursor_row
+        self._active_playlist_id = playlist_id
         self.run_worker(
             self.load_playlist(playlist_id),
             name="load-playlist",
@@ -269,7 +283,8 @@ class PlaylistPage(TrackFilterHost, Widget):
 
             # Land keyboard focus on the table so Tab / j / k have a starting
             # point once the page's data has rendered.
-            table.focus()
+            if self._focus_on_load:
+                table.focus()
 
             # Kick off background fetch for remaining tracks.
             if total_count > len(raw_tracks):
@@ -285,6 +300,19 @@ class PlaylistPage(TrackFilterHost, Widget):
             self.query_one("#empty-state").display = True
             empty = self.query_one("#empty-state", Static)
             empty.update("Failed to load playlist")
+
+    def show_empty(self, text: str = "Select a playlist") -> None:
+        """Show no playlist, e.g. after the one shown was deleted."""
+        self.workers.cancel_group(self, self.LOAD_GROUP)
+        self._active_playlist_id = None
+        self.query_one("#loading-state").display = False
+        self.query_one("#content-header").display = False
+        table = self.query_one("#library-tracks", TrackTable)
+        table.display = False
+        table.load_tracks([])
+        empty = self.query_one("#empty-state", Static)
+        empty.update(text)
+        empty.display = True
 
     async def refresh_header(self, title: str, description: str, privacy: str) -> None:
         """Update the playlist header in-place after an edit, without reloading tracks."""

@@ -26,20 +26,18 @@
 | `g space` | Go to the album of the playing track |
 | `g c` | Move the cursor to the playing track in the current list |
 | `g L` | Toggle lyrics sidebar |
-| `Ctrl+e` | Toggle playlist sidebar |
 | `Ctrl+a` | Toggle album art in playback bar |
 | `Ctrl+p` | Change theme |
 | `?` / `Ctrl+h` | Help (full keybinding reference inside the app). `Ctrl+h` needs a terminal that sends extended key input; elsewhere it arrives as `backspace` (Go back) |
-| `Ctrl+w h` | Focus the Playlists sidebar (auto-shows it if hidden) |
-| `Ctrl+w l` | Focus the main content, then the lyrics sidebar if it's open |
+| `Ctrl+w h` | Focus the main content (from the lyrics sidebar) |
+| `Ctrl+w l` | Focus the lyrics sidebar, if it's open |
 | `Ctrl+w w` | Cycle focus through the visible panes |
-| `tab` / `Shift+tab` | Focus next / previous section — track table, result panel, Browse tab label, or any visible sidebar (then `j`/`k` move within it, `enter` activates). On Browse, `tab` highlights a tab label and `enter` opens it. |
+| `tab` / `Shift+tab` | Focus next / previous section — track table, result panel, Library list, Browse tab label, or the lyrics sidebar (then `j`/`k` move within it, `enter` activates). On Browse, `tab` highlights a tab label and `enter` opens it. |
 | `J` / `K` | Queue: move the selected track down / up in queue order (count-aware, e.g. `15 J` moves down 15). Clears an active sort so the move is visible; a filter stays, and hidden rows still count as positions |
 | `a` | Track actions menu |
 | `X` / `Ctrl+x` | Play the highlighted track (or the playing one) next |
 | `Z` / `Ctrl+z` | Add the highlighted track (or the playing one) to the queue |
 | `delete` / `d d` | Queue: remove the selected track |
-| `D` | Start a discovery mix (a random mix from one of several sources) |
 | `v` | Mark / unmark the highlighted track (marks survive sorting and filtering; a marked track the filter hides still counts) |
 | `V` | Start a range of marks that follows the cursor; `V` again ends it, keeping the marks |
 | `escape` | Clear all marks |
@@ -90,4 +88,4 @@ Modifiers are written `C-` (Ctrl), `S-` (Shift) and `M-` (Alt).
 
 Multi-key sequences use space separation (e.g. `["g s"]` for "press g then s").
 
-The in-app help (`?`) lists most actions with readable labels (`Like Toggle` for `like_toggle`); `keymap.toml` needs the snake_case name. `quit`, `toggle_sidebar`, `toggle_album_art` and `toggle_transliteration` are not listed there.
+The in-app help (`?`) lists most actions with readable labels (`Like Toggle` for `like_toggle`); `keymap.toml` needs the snake_case name. `quit`, `toggle_album_art` and `toggle_transliteration` are not listed there.

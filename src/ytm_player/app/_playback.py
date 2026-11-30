@@ -529,7 +529,7 @@ class PlaybackMixin(YTMHostBase):
         """Fetch radio for one or more seed tracks and load into queue.
 
         When *append* is False (default), clears the queue first and starts
-        playback — used for user-initiated "Start Radio" / discovery mix.
+        playback — used for user-initiated "Start Radio".
         When *append* is True, silently adds tracks — used for background
         queue refill.
         """
@@ -572,7 +572,7 @@ class PlaybackMixin(YTMHostBase):
             self.queue.add_multiple(normalized_seeds)
         self.queue.set_radio_tracks(tracks)
         self.queue.radio_seeds = seeds
-        # Track-seeded radio and discovery mix are ephemeral — clear any
+        # Track-seeded radio is ephemeral — clear any
         # prior context so a later shuffle toggle is not persisted to
         # the wrong key (TP-7).  Playlist-seeded radio uses its own
         # set_context() in _start_playlist_radio.
@@ -940,25 +940,6 @@ class PlaybackMixin(YTMHostBase):
             group="queue_extend",
             exclusive=True,
         )
-
-    @playback_request(Policy.FOREGROUND)
-    async def _start_discovery_mix(self) -> None:
-        """Fetch a random discovery mix, replace the queue, and start playing."""
-        if not self.ytmusic:
-            return
-        self.notify("Loading discovery mix...", timeout=3)
-        seeds, source = await self.ytmusic.get_discovery_mix()
-        if not owns_request(self):
-            return
-        if not seeds:
-            self.notify("Discovery failed — no content available", severity="warning")
-            return
-        label = f"Discovery ({source})" if source else None
-        await self._fetch_and_play_radio(seeds, label=label)
-        if not owns_request(self):
-            return
-        if self._current_page != "queue":
-            await self.navigate_to("queue")
 
     def _on_volume_change(self, volume: int) -> None:
         """Handle volume change events."""

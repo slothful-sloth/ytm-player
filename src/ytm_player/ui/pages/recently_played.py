@@ -32,6 +32,7 @@ from textual.widgets import Input, Label, Static
 
 from ytm_player.config.keymap import Action
 from ytm_player.ui.track_filter import TRACK_FILTER_CSS, TrackFilterHost
+from ytm_player.ui.widgets.library_tabs import LibraryTabs
 from ytm_player.ui.widgets.track_table import TrackTable
 from ytm_player.utils.formatting import get_video_id, normalize_tracks
 
@@ -294,6 +295,7 @@ class RecentlyPlayedPage(TrackFilterHost, Widget):
         self._tab_cache: dict[int, list[dict]] = {}
 
     def compose(self) -> ComposeResult:
+        yield LibraryTabs("recent")
         with Vertical(id="recent-header", classes="recent-header"):
             with Horizontal(classes="recent-header-row"):
                 yield Label("Recently Played", classes="recent-header-title")
