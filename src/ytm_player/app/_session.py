@@ -117,7 +117,13 @@ class SessionMixin(YTMHostBase):
             )
 
         # Restore sidebar state.
-        saved_sidebar = state.get("sidebar_per_page")
+        saved_sidebar = state.get("page_sidebars")
+        if not isinstance(saved_sidebar, dict):
+            # Sessions saved before the Library browser used another key, and
+            # their "library" entry meant the playlist view, now "playlist".
+            saved_sidebar = state.get("sidebar_per_page")
+            if isinstance(saved_sidebar, dict) and "library" in saved_sidebar:
+                saved_sidebar["playlist"] = saved_sidebar.pop("library")
         if saved_sidebar and isinstance(saved_sidebar, dict):
             self._sidebar_per_page = saved_sidebar
         # Always start with lyrics sidebar closed regardless of previous session.
@@ -235,7 +241,7 @@ class SessionMixin(YTMHostBase):
             "queue_index": queue_index,
             "queue_context_id": self.queue.current_context_id,
             "resume": resume,
-            "sidebar_per_page": self._sidebar_per_page,
+            "page_sidebars": self._sidebar_per_page,
             "transliteration_enabled": self._get_transliteration_state(),
             "first_run_hint_shown": self._first_run_hint_shown,
             "mpris_hint_shown": self._mpris_hint_shown,

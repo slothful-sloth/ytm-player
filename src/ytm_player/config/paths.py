@@ -69,6 +69,7 @@ THEME_FILE = CONFIG_DIR / "theme.toml"
 RECENT_PLAYLISTS_FILE = CONFIG_DIR / "recent_playlists.json"
 SESSION_STATE_FILE = CONFIG_DIR / "session.json"
 SHUFFLE_PREFS_FILE = CONFIG_DIR / "shuffle_prefs.json"
+LIBRARY_CACHE_FILE = CONFIG_DIR / "library_cache.json"
 UPDATE_CHECK_CACHE = CONFIG_DIR / "update_check.json"
 HISTORY_DB = CONFIG_DIR / "history.db"
 

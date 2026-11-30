@@ -16,15 +16,15 @@ import pytest
 from textual.events import Key
 
 from ytm_player.ui.pages.context import ContextPage
-from ytm_player.ui.pages.library import LibraryPage
 from ytm_player.ui.pages.liked_songs import LikedSongsPage
+from ytm_player.ui.pages.playlist import PlaylistPage
 from ytm_player.ui.pages.queue import QueuePage
 from ytm_player.ui.pages.recently_played import RecentlyPlayedPage
 from ytm_player.ui.track_filter import TrackFilterHost
 
 ALL_PAGES = [
     ContextPage,
-    LibraryPage,
+    PlaylistPage,
     QueuePage,
     LikedSongsPage,
     RecentlyPlayedPage,

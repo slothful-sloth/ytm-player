@@ -18,13 +18,16 @@ from textual.widgets import Input, Label, ListItem, ListView, Static
 
 from ytm_player.config.keymap import Action
 from ytm_player.config.settings import get_settings
-from ytm_player.ui.pages.context import expand_artist_discography, load_full_artist_songs
+from ytm_player.ui.pages.context import (
+    artist_releases,
+    expand_artist_discography,
+    load_full_artist_songs,
+)
 from ytm_player.ui.theme import get_theme
+from ytm_player.ui.widgets.entity_panel import format_entity_parts, sort_entities
 from ytm_player.ui.widgets.track_table import TrackTable
 from ytm_player.utils.bidi import isolate_bidi
 from ytm_player.utils.formatting import (
-    copy_to_clipboard,
-    extract_artist,
     normalize_tracks,
 )
 
@@ -191,31 +194,9 @@ class SearchResultPanel(Widget):
             self.query_one(".sort-toggle", Static).update(self._sort_label())
         self.load_items(self._source_items)
 
-    @staticmethod
-    def _item_title(item: dict[str, Any]) -> str:
-        return str(item.get("title") or item.get("name") or item.get("artist") or "")
-
-    @staticmethod
-    def _item_year(item: dict[str, Any]) -> int | None:
-        year = str(item.get("year") or "")[:4]
-        return int(year) if len(year) == 4 and year.isdigit() else None
-
     def _sorted(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Return *items* in the current sort order.
-
-        ``sorted`` is stable, so items with equal keys (same title, same
-        year, or no year at all) keep their loaded order.
-        """
-        if self.sort_mode == "alpha":
-            return sorted(items, key=lambda i: self._item_title(i).casefold())
-        if self.sort_mode == "date":
-
-            def by_year(item: dict[str, Any]) -> tuple[bool, int]:
-                year = self._item_year(item)
-                return (year is None, -(year or 0))
-
-            return sorted(items, key=by_year)
-        return list(items)
+        """Return *items* in the current sort order (see ``sort_entities``)."""
+        return sort_entities(items, self.sort_mode)
 
     def set_suffix(self, suffix: str) -> None:
         """Show what the panel holds after its title, e.g. "Albums · Name"."""
@@ -247,39 +228,8 @@ class SearchResultPanel(Widget):
         count_label = self.query_one(".panel-count", Static)
         count_label.update(f"{len(self._items)} result{'s' if len(self._items) != 1 else ''}")
 
-    @staticmethod
-    def _format_parts(item: dict[str, Any]) -> tuple[str, str]:
-        """Split a result item into (title, detail) for the two row columns.
-
-        The title column takes the free width and is cut with "\u2026" by CSS
-        when it doesn't fit, so nothing is truncated here; the detail
-        (year, subscriber count) sits right-aligned after it.
-        """
-        result_type = item.get("resultType", item.get("category", ""))
-        # isolate_bidi: an RTL title must not reorder the suffix added after it.
-        title = isolate_bidi(
-            str(item.get("title") or item.get("name") or item.get("artist") or "Unknown")
-        )
-        detail = ""
-
-        if result_type in ("album", "albums"):
-            artist = extract_artist(item)
-            if artist:
-                title += f" - {artist}"
-            detail = str(item.get("year") or "")
-
-        elif result_type in ("artist", "artists"):
-            detail = str(item.get("subscribers") or "")
-
-        elif result_type == "artist_album":
-            # An artist's own discography: the artist is already known, so
-            # show the release type (Single / EP) after the title instead.
-            release_type = item.get("type", "")
-            if release_type and release_type != "Album":
-                title += f" \u00b7 {release_type}"
-            detail = str(item.get("year") or "")
-
-        return title, detail
+    # Split a result item into (title, detail) for the two row columns.
+    _format_parts = staticmethod(format_entity_parts)
 
     def highlighted_item(self) -> dict[str, Any] | None:
         """The item under the list cursor, or None when nothing is highlighted."""
@@ -1156,16 +1106,7 @@ class SearchPage(Widget):
             await expand_artist_discography(ytmusic, data)
             name = data.get("name") or name
 
-            releases: list[dict[str, Any]] = []
-            for key in ("albums", "singles"):
-                section = data.get(key)
-                if isinstance(section, dict):
-                    releases.extend(
-                        {**release, "category": "artist_album"}
-                        for release in section.get("results", [])
-                        if isinstance(release, dict)
-                    )
-            self._show_albums(releases, name)
+            self._show_albums(artist_releases(data), name)
 
             songs_section = data.get("songs")
             if not isinstance(songs_section, dict):
@@ -1231,49 +1172,12 @@ class SearchPage(Widget):
         self, event: SearchResultPanel.ItemRightClicked
     ) -> None:
         """Open context menu for right-clicked album/artist."""
-        from ytm_player.ui.popups.actions import ActionsPopup
+        from ytm_player.ui.popups.actions import open_entity_actions
 
-        item = event.item_data
-        panel_id = event.panel_id
-        host = cast("YTMHostBase", self.app)
-
-        item_type = _PANEL_ITEM_TYPES.get(panel_id, "track")
-
-        def _handle_action(action_id: str | None) -> None:
-            if action_id is None:
-                return
-
-            if action_id in ("play_all", "shuffle_play"):
-                host.run_worker(host._play_entity_and_navigate(action_id, item, item_type))
-                return
-
-            if action_id == "toggle_subscribe":
-                browse_id = item.get("browseId") or item.get("artist_id") or ""
-                if not browse_id:
-                    host.notify("No ID available for this item.", severity="warning", timeout=2)
-                else:
-                    host.run_worker(host._toggle_artist_subscribe_simple(browse_id))
-                return
-
-            if action_id == "copy_link":
-                browse_id = (
-                    item.get("browseId")
-                    or item.get("album_id")
-                    or item.get("playlistId")
-                    or item.get("artist_id")
-                    or ""
-                )
-                if browse_id:
-                    link = f"https://music.youtube.com/browse/{browse_id}"
-                    if copy_to_clipboard(link):
-                        host.notify("Link copied", timeout=2)
-                    else:
-                        host.notify(link, timeout=5, markup=False)
-                return
-
-            host.run_worker(host._dispatch_entity_action(action_id, item, item_type))
-
-        host.push_screen(ActionsPopup(item, item_type=item_type, source="search"), _handle_action)
+        item_type = _PANEL_ITEM_TYPES.get(event.panel_id, "track")
+        open_entity_actions(
+            cast("YTMHostBase", self.app), event.item_data, item_type, source="search"
+        )
 
     # ------------------------------------------------------------------
     # Vim-style action handler

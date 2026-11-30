@@ -25,7 +25,6 @@ from textual.widgets._tooltip import Tooltip
 from ytm_player.config.keymap import KeyMap
 from ytm_player.config.settings import Settings
 from ytm_player.services.queue import QueueManager
-from ytm_player.ui.pages import search
 from ytm_player.ui.pages.browse import (
     ChartsSection,
     ForYouSection,
@@ -35,9 +34,10 @@ from ytm_player.ui.pages.browse import (
 )
 from ytm_player.ui.pages.context import ContextPage
 from ytm_player.ui.pages.help import HelpPage
-from ytm_player.ui.pages.library import LibraryPage
+from ytm_player.ui.pages.playlist import PlaylistPage
 from ytm_player.ui.pages.queue import QueuePage
 from ytm_player.ui.pages.search import SearchPage, SearchResultPanel, SuggestionList
+from ytm_player.utils import formatting
 
 # Lowercase and uppercase tags: rich.markup.escape only escapes the lowercase
 # form, while Textual 8 markup swallows both.
@@ -147,7 +147,7 @@ async def test_search_suggestions_show_as_typed() -> None:
 
 
 async def test_search_copy_link_fallback_toast_is_literal(monkeypatch) -> None:
-    monkeypatch.setattr(search, "copy_to_clipboard", MagicMock(return_value=False))
+    monkeypatch.setattr(formatting, "copy_to_clipboard", MagicMock(return_value=False))
     app = _Host(Static("host"))
     async with app.run_test(notifications=True) as pilot:
         callbacks = []
@@ -166,7 +166,7 @@ async def test_search_copy_link_fallback_toast_is_literal(monkeypatch) -> None:
 
 
 async def test_library_header_shows_playlist_metadata_as_typed() -> None:
-    page = LibraryPage(playlist_id="PL1", id="library")
+    page = PlaylistPage(playlist_id="PL1", id="library")
     app = _Host(page)
     app.ytmusic.get_playlist = AsyncMock(
         return_value={

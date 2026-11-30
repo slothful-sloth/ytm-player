@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 # Valid page names.
 PAGE_NAMES = (
     "library",
+    "playlist",
     "search",
     "context",
     "browse",
@@ -33,6 +34,14 @@ PAGE_NAMES = (
 )
 
 _MAX_NAV_STACK = 20
+
+
+def sidebar_default_for(page_name: str, default: bool) -> bool:
+    """Whether the playlist sidebar shows on *page_name* until toggled there.
+
+    The Library page has its own section menu, so it starts without one.
+    """
+    return False if page_name == "library" else default
 
 
 # ── Placeholder page widget ─────────────────────────────────────────
@@ -172,12 +181,18 @@ class NavigationMixin(YTMHostBase):
         # Push current page onto the nav stack before switching.
         # Skip for back / forward / same-page-back — those already managed
         # the stacks above (or popped, in the same-page case).
+        # A visit to the page already open counts as a step when it asks for
+        # something else (the Library opening an album, say), so Back
+        # returns to what was on screen.
+        moving_within_page = (
+            page_name == self._current_page and bool(kwargs) and kwargs != self._current_page_kwargs
+        )
         if (
             not is_back
             and not is_forward
             and not same_page_back
             and self._current_page
-            and self._current_page != page_name
+            and (self._current_page != page_name or moving_within_page)
         ):
             nav_kwargs = dict(self._current_page_kwargs)
             nav_kwargs.update(self._page_state_cache.get(self._current_page, {}))
@@ -193,9 +208,9 @@ class NavigationMixin(YTMHostBase):
         if not kwargs and page_name in self._page_state_cache:
             kwargs = dict(self._page_state_cache[page_name])
 
-        # A Library visit without a playlist opens the last played one. Put
+        # A playlist visit without a playlist opens the last played one. Put
         # it in kwargs so _current_page_kwargs names the playlist on screen.
-        if page_name == "library" and not kwargs.get("playlist_id"):
+        if page_name == "playlist" and not kwargs.get("playlist_id"):
             if self._active_library_playlist_id:
                 kwargs = {**kwargs, "playlist_id": self._active_library_playlist_id}
 
@@ -234,7 +249,9 @@ class NavigationMixin(YTMHostBase):
             logger.exception("Failed to update header back/forward button visibility")
 
         # Apply per-page playlist sidebar visibility.
-        sidebar_visible = self._sidebar_per_page.get(page_name, self._sidebar_default)
+        sidebar_visible = self._sidebar_per_page.get(
+            page_name, sidebar_default_for(page_name, self._sidebar_default)
+        )
         self._apply_playlist_sidebar(sidebar_visible)
 
         # Apply global lyrics sidebar visibility.
@@ -245,18 +262,18 @@ class NavigationMixin(YTMHostBase):
     def _purge_playlist_nav_state(self, dead_ids: set[str]) -> None:
         """Drop cached/stacked navigation state referencing a deleted playlist.
 
-        Without this, a bare footer-nav to Library (empty kwargs → cached
+        Without this, a bare visit to the playlist page (empty kwargs → cached
         state applied) would reopen the deleted playlist.
         """
         # navigate_to falls back to this id on a bare Library visit.
         if self._active_library_playlist_id in dead_ids:
             self._active_library_playlist_id = None
-        lib_state = self._page_state_cache.get("library")
-        if lib_state and lib_state.get("playlist_id") in dead_ids:
-            del self._page_state_cache["library"]
+        playlist_state = self._page_state_cache.get("playlist")
+        if playlist_state and playlist_state.get("playlist_id") in dead_ids:
+            del self._page_state_cache["playlist"]
 
         def _is_dead(kw: dict) -> bool:
-            # Library entries carry playlist_id; playlist context pages
+            # Playlist page entries carry playlist_id; playlist context pages
             # (opened from search/browse) carry context_type + context_id.
             if kw.get("playlist_id") in dead_ids:
                 return True
@@ -283,12 +300,14 @@ class NavigationMixin(YTMHostBase):
         from ytm_player.ui.pages.help import HelpPage
         from ytm_player.ui.pages.library import LibraryPage
         from ytm_player.ui.pages.liked_songs import LikedSongsPage
+        from ytm_player.ui.pages.playlist import PlaylistPage
         from ytm_player.ui.pages.queue import QueuePage
         from ytm_player.ui.pages.recently_played import RecentlyPlayedPage
         from ytm_player.ui.pages.search import SearchPage
 
         page_map: dict[str, type[Widget]] = {
             "library": LibraryPage,
+            "playlist": PlaylistPage,
             "search": SearchPage,
             "context": ContextPage,
             "browse": BrowsePage,

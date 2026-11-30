@@ -446,15 +446,15 @@ class PlaylistPicker(BasePopup[str | None]):
 
             # Update library page header if the target playlist is currently open.
             try:
-                from ytm_player.ui.pages.library import LibraryPage
+                from ytm_player.ui.pages.playlist import PlaylistPage
                 from ytm_player.utils.formatting import strip_vl_prefix
 
                 host = cast("YTMHostBase", self.app)
                 current_pid = host._current_page_kwargs.get("playlist_id", "")
-                if host._current_page == "library" and strip_vl_prefix(
+                if host._current_page == "playlist" and strip_vl_prefix(
                     current_pid
                 ) == strip_vl_prefix(playlist_id):
-                    library = self.app.query_one(LibraryPage)
+                    library = self.app.query_one(PlaylistPage)
                     library.update_track_count(+len(self.video_ids))
             except Exception:
                 logger.exception("Library track count update failed")
@@ -584,16 +584,16 @@ class PlaylistPicker(BasePopup[str | None]):
 
             # Append tracks to the table and update header if playlist is open.
             try:
-                from ytm_player.ui.pages.library import LibraryPage
+                from ytm_player.ui.pages.playlist import PlaylistPage
                 from ytm_player.ui.widgets.track_table import TrackTable
                 from ytm_player.utils.formatting import strip_vl_prefix
 
                 host = cast("YTMHostBase", self.app)
                 current_pid = host._current_page_kwargs.get("playlist_id", "")
-                if host._current_page == "library" and strip_vl_prefix(
+                if host._current_page == "playlist" and strip_vl_prefix(
                     current_pid
                 ) == strip_vl_prefix(playlist_id):
-                    library = self.app.query_one(LibraryPage)
+                    library = self.app.query_one(PlaylistPage)
                     if len(set(self.video_ids)) != len(self.video_ids):
                         # Two copies of one video were added. The response
                         # maps videoId -> setVideoId, one per video, so the

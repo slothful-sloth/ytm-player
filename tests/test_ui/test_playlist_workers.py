@@ -1,4 +1,4 @@
-"""LibraryPage's workers: a playlist load and its tail fetch share a group of
+"""PlaylistPage's workers: a playlist load and its tail fetch share a group of
 their own, so a header action cannot cut a long playlist short, and a reload
 supersedes the tail fetch of the load it replaces."""
 
@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 from textual.app import App, ComposeResult
 from textual.widgets import Label
 
-from ytm_player.ui.pages.library import LibraryPage
+from ytm_player.ui.pages.playlist import PlaylistPage
 from ytm_player.ui.widgets.track_table import TrackTable
 
 FIRST_BATCH = 3
@@ -74,7 +74,7 @@ class _Host(App[None]):
         return variables
 
     def compose(self) -> ComposeResult:
-        yield LibraryPage(playlist_id="PL1", id="library")
+        yield PlaylistPage(playlist_id="PL1", id="library")
 
     async def _start_playlist_radio(self, data) -> None:
         self.radio_started = True
@@ -88,14 +88,14 @@ class _FakeClick:
         pass
 
 
-def _labels(page: LibraryPage) -> list[str]:
+def _labels(page: PlaylistPage) -> list[str]:
     return [str(label.render()) for label in page.query(Label)]
 
 
 async def test_start_radio_leaves_the_tail_fetch_running() -> None:
     app = _Host()
     async with app.run_test() as pilot:
-        page = app.query_one(LibraryPage)
+        page = app.query_one(PlaylistPage)
         await asyncio.wait_for(app.ytmusic.tail_started.wait(), 5)
         table = page.query_one("#library-tracks", TrackTable)
         assert table.row_count == FIRST_BATCH
@@ -116,7 +116,7 @@ async def test_start_radio_leaves_the_tail_fetch_running() -> None:
 async def test_a_reload_supersedes_the_previous_load_and_its_tail_fetch() -> None:
     app = _Host()
     async with app.run_test() as pilot:
-        page = app.query_one(LibraryPage)
+        page = app.query_one(PlaylistPage)
         await asyncio.wait_for(app.ytmusic.tail_started.wait(), 5)
         table = page.query_one("#library-tracks", TrackTable)
 
@@ -133,12 +133,12 @@ async def test_a_reload_supersedes_the_previous_load_and_its_tail_fetch() -> Non
 
 
 def test_reload_runs_the_load_in_the_page_load_group() -> None:
-    page = LibraryPage(playlist_id="PL1")
+    page = PlaylistPage(playlist_id="PL1")
     page.run_worker = MagicMock()
 
     page.reload("PL1")
 
     (work,), kwargs = page.run_worker.call_args
     work.close()  # the coroutine is not awaited here
-    assert kwargs == {"name": "load-playlist", "group": LibraryPage.LOAD_GROUP, "exclusive": True}
-    assert LibraryPage.LOAD_GROUP not in ("", "default")
+    assert kwargs == {"name": "load-playlist", "group": PlaylistPage.LOAD_GROUP, "exclusive": True}
+    assert PlaylistPage.LOAD_GROUP not in ("", "default")

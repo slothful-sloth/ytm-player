@@ -67,6 +67,25 @@ async def expand_artist_discography(ytmusic: Any, data: dict[str, Any]) -> None:
             section["results"] = full
 
 
+def artist_releases(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """An artist's albums and singles from ``get_artist`` data, as one list.
+
+    Each release is tagged ``category="artist_album"`` so list panels show
+    its release type and year. Call ``expand_artist_discography`` first for
+    the full lists rather than the previews.
+    """
+    releases: list[dict[str, Any]] = []
+    for key in ("albums", "singles"):
+        section = data.get(key)
+        if isinstance(section, dict):
+            releases.extend(
+                {**release, "category": "artist_album"}
+                for release in section.get("results", [])
+                if isinstance(release, dict)
+            )
+    return releases
+
+
 async def load_full_artist_songs(
     ytmusic: Any, browse_id: str, table: TrackTable, first_batch: int = FIRST_BATCH
 ) -> None:

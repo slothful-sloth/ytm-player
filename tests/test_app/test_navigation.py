@@ -102,6 +102,34 @@ class TestNavigateTo:
         assert nav._current_page == "library"
         assert nav._nav_stack == []
 
+    async def test_same_page_with_new_kwargs_is_a_back_step(self):
+        """The Library opening an album re-opens "library" with new kwargs."""
+        nav = _fresh_nav_host()
+        await nav.navigate_to("library", tab="artists")
+        await nav.navigate_to("library", tab="artists", level=2)
+        assert nav._nav_stack == [("library", {"tab": "artists"})]
+
+        await nav.navigate_to("back")
+        assert nav._current_page == "library"
+        assert nav._current_page_kwargs == {"tab": "artists"}
+
+    async def test_same_page_with_the_same_kwargs_is_not_a_step(self):
+        nav = _fresh_nav_host()
+        await nav.navigate_to("search")
+        await nav.navigate_to("library", tab="albums")
+        await nav.navigate_to("library", tab="albums")
+        assert nav._nav_stack == [("search", {})]
+
+    async def test_library_starts_without_the_sidebar(self):
+        nav = _fresh_nav_host()
+        await nav.navigate_to("library")
+        nav._apply_playlist_sidebar.assert_called_with(False)
+        await nav.navigate_to("search")
+        nav._apply_playlist_sidebar.assert_called_with(True)
+        nav._sidebar_per_page["library"] = True
+        await nav.navigate_to("library", tab="albums")
+        nav._apply_playlist_sidebar.assert_called_with(True)
+
     async def test_back_with_empty_stack_goes_to_library(self):
         nav = _fresh_nav_host()
         await nav.navigate_to("back")
@@ -172,44 +200,44 @@ class TestStackSnapshotFreshness:
 
 class TestPurgePlaylistNavState:
     """Deleting a playlist must drop every cached nav reference to it —
-    otherwise a bare footer-nav to Library reopens the deleted playlist."""
+    otherwise a bare visit to the playlist page reopens the deleted playlist."""
 
     async def test_drops_dead_cache_and_stack_entries(self):
         nav = _fresh_nav_host()
-        nav._page_state_cache["library"] = {"playlist_id": "VLPL9", "cursor_row": 3}
-        nav._nav_stack = [("library", {"playlist_id": "VLPL9"}), ("search", {"cursor_row": 2})]
-        nav._forward_stack = [("library", {"playlist_id": "PL9"})]
+        nav._page_state_cache["playlist"] = {"playlist_id": "VLPL9", "cursor_row": 3}
+        nav._nav_stack = [("playlist", {"playlist_id": "VLPL9"}), ("search", {"cursor_row": 2})]
+        nav._forward_stack = [("playlist", {"playlist_id": "PL9"})]
         nav._purge_playlist_nav_state({"VLPL9", "PL9"})
-        assert "library" not in nav._page_state_cache
+        assert "playlist" not in nav._page_state_cache
         assert nav._nav_stack == [("search", {"cursor_row": 2})]
         assert nav._forward_stack == []
 
     async def test_keeps_unrelated_state(self):
         nav = _fresh_nav_host()
-        nav._page_state_cache["library"] = {"playlist_id": "VLPL_OTHER", "cursor_row": 3}
-        nav._nav_stack = [("library", {"playlist_id": "VLPL_OTHER"})]
+        nav._page_state_cache["playlist"] = {"playlist_id": "VLPL_OTHER", "cursor_row": 3}
+        nav._nav_stack = [("playlist", {"playlist_id": "VLPL_OTHER"})]
         nav._forward_stack = [("search", {"cursor_row": 4})]
         nav._purge_playlist_nav_state({"VLPL9", "PL9"})
-        assert nav._page_state_cache["library"] == {
+        assert nav._page_state_cache["playlist"] == {
             "playlist_id": "VLPL_OTHER",
             "cursor_row": 3,
         }
-        assert nav._nav_stack == [("library", {"playlist_id": "VLPL_OTHER"})]
+        assert nav._nav_stack == [("playlist", {"playlist_id": "VLPL_OTHER"})]
         assert nav._forward_stack == [("search", {"cursor_row": 4})]
 
-    async def test_bare_nav_to_library_after_purge_shows_default_view(self):
-        """The T14 repro: delete playlist → footer-click Library."""
-        states = {"library": {"playlist_id": "VLPL9", "cursor_row": 3}}
+    async def test_bare_nav_to_playlist_after_purge_shows_default_view(self):
+        """The T14 repro: delete playlist → open the playlist page."""
+        states = {"playlist": {"playlist_id": "VLPL9", "cursor_row": 3}}
         nav = _nav_with_page_states(states)
-        await nav.navigate_to("library", playlist_id="VLPL9")
-        await nav.navigate_to("search")  # caches library's (now-dead) state
+        await nav.navigate_to("playlist", playlist_id="VLPL9")
+        await nav.navigate_to("search")  # caches playlist's (now-dead) state
         nav._purge_playlist_nav_state({"VLPL9", "PL9"})
-        await nav.navigate_to("library")  # bare footer nav — no kwargs
+        await nav.navigate_to("playlist")  # bare visit — no kwargs
         assert "playlist_id" not in nav._create_page.call_args.kwargs
 
     async def test_clears_last_played_fallback(self):
         """navigate_to falls back to app._active_library_playlist_id on a
-        Library visit without a playlist_id — a dead id here would auto-reload
+        playlist-page visit without a playlist_id — a dead id here would auto-reload
         the deleted playlist."""
         nav = _fresh_nav_host()
         nav._active_library_playlist_id = "VLPL9"
@@ -238,22 +266,22 @@ class TestPurgePlaylistNavState:
     async def test_empty_fresh_state_drops_stale_cache(self):
         """A page reporting {} as its fresh state must clear its cache entry —
         otherwise a bare nav later restores state the user deliberately left."""
-        states = {"library": {"playlist_id": "VLPL1", "cursor_row": 2}}
+        states = {"playlist": {"playlist_id": "VLPL1", "cursor_row": 2}}
         nav = _nav_with_page_states(states)
-        await nav.navigate_to("library", playlist_id="VLPL1")
-        await nav.navigate_to("search")  # caches library state
-        await nav.navigate_to("library", playlist_id=None)  # user leaves the playlist
-        states["library"] = {}  # plain library reports no state
+        await nav.navigate_to("playlist", playlist_id="VLPL1")
+        await nav.navigate_to("search")  # caches playlist state
+        await nav.navigate_to("playlist", playlist_id=None)  # user leaves the playlist
+        states["playlist"] = {}  # plain playlist page reports no state
         await nav.navigate_to("search")  # refresh must DROP the stale cache
-        await nav.navigate_to("library")  # bare footer nav
+        await nav.navigate_to("playlist")  # bare visit
         assert "playlist_id" not in nav._create_page.call_args.kwargs
 
     async def test_purge_refreshes_header_buttons(self):
         """Purging can empty the stacks — the header back/forward buttons
         must be refreshed or a stale back button stays clickable."""
         nav = _fresh_nav_host()
-        nav._nav_stack = [("library", {"playlist_id": "VLPL9"})]
-        nav._forward_stack = [("library", {"playlist_id": "PL9"})]
+        nav._nav_stack = [("playlist", {"playlist_id": "VLPL9"})]
+        nav._forward_stack = [("playlist", {"playlist_id": "PL9"})]
         header = MagicMock()
 
         def _query_one(selector, *args, **kwargs):
@@ -270,24 +298,24 @@ class TestPurgePlaylistNavState:
         """Delete-while-open ordering: navigate_to refreshes the dying page's
         state back into the cache, so the delete path purges AFTER navigating.
         Mirror that order here and check the cache stays clean."""
-        states = {"library": {"playlist_id": "VLPL9", "cursor_row": 3}}
+        states = {"playlist": {"playlist_id": "VLPL9", "cursor_row": 3}}
         nav = _nav_with_page_states(states)
-        await nav.navigate_to("library", playlist_id="VLPL9")
-        await nav.navigate_to("library", playlist_id=None)  # delete path: navigate first
+        await nav.navigate_to("playlist", playlist_id="VLPL9")
+        await nav.navigate_to("playlist", playlist_id=None)  # delete path: navigate first
         nav._purge_playlist_nav_state({"VLPL9", "PL9"})  # then purge
-        assert "library" not in nav._page_state_cache
+        assert "playlist" not in nav._page_state_cache
 
 
-class TestRememberedLibraryPlaylist:
-    """A plain Library visit opens the last played playlist. The page's
+class TestRememberedPlaylist:
+    """A plain playlist-page visit opens the last played playlist. The page's
     context (Remove from Playlist, edit and delete refreshes, picker
     updates) is read from _current_page_kwargs, so the id must land there."""
 
-    async def test_bare_library_visit_records_the_remembered_playlist(self):
+    async def test_bare_playlist_visit_records_the_remembered_playlist(self):
         nav = _fresh_nav_host()
         nav._active_library_playlist_id = "PL-A"
 
-        await nav.navigate_to("library")
+        await nav.navigate_to("playlist")
 
         assert cast(MagicMock, nav._create_page).call_args.kwargs.get("playlist_id") == "PL-A"
         assert nav._current_page_kwargs.get("playlist_id") == "PL-A"
@@ -296,7 +324,7 @@ class TestRememberedLibraryPlaylist:
         nav = _fresh_nav_host()
         nav._active_library_playlist_id = "PL-A"
 
-        await nav.navigate_to("library", playlist_id="PL-B")
+        await nav.navigate_to("playlist", playlist_id="PL-B")
 
         host = MagicMock()
         host._current_page_kwargs = nav._current_page_kwargs
@@ -308,10 +336,10 @@ class TestRememberedLibraryPlaylist:
             "PL-B", [{"videoId": "song", "setVideoId": "ROW"}]
         )
 
-    async def test_library_without_a_remembered_playlist_has_no_context(self):
+    async def test_playlist_page_without_a_remembered_playlist_has_no_context(self):
         nav = _fresh_nav_host()
 
-        await nav.navigate_to("library", playlist_id=None)
+        await nav.navigate_to("playlist", playlist_id=None)
 
         assert not nav._current_page_kwargs.get("playlist_id")
 

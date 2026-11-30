@@ -188,7 +188,7 @@ async def test_deleting_a_playlist_during_a_page_switch_keeps_it_out_of_history(
     async with app.run_test():
         await app.navigate_to("search")
         await app.navigate_to("context", context_type="playlist", context_id="PL_DEAD")
-        await app.navigate_to("library", playlist_id="PL_DEAD")
+        await app.navigate_to("playlist", playlist_id="PL_DEAD")
 
         # Back to the playlist's context page, held mid-mount.
         app.hold_mount = True
@@ -206,7 +206,7 @@ async def test_deleting_a_playlist_during_a_page_switch_keeps_it_out_of_history(
         await asyncio.wait_for(delete, timeout=3)
 
         # The delete acted on the page Back opened, and purged after it.
-        assert app._current_page == "library"
+        assert app._current_page == "playlist"
         assert app._current_page_kwargs == {"playlist_id": None}
         history = app._nav_stack + app._forward_stack
         assert all("PL_DEAD" not in str(kwargs) for _, kwargs in history)
@@ -218,7 +218,7 @@ async def test_deleting_a_playlist_during_two_quick_backs_keeps_it_out_of_histor
     async with app.run_test():
         await app.navigate_to("search")
         await app.navigate_to("context", context_type="playlist", context_id="PL_DEAD")
-        await app.navigate_to("library", playlist_id="PL_DEAD")
+        await app.navigate_to("playlist", playlist_id="PL_DEAD")
         await app.navigate_to("queue")
 
         async def two_backs() -> None:
@@ -238,7 +238,7 @@ async def test_deleting_a_playlist_during_two_quick_backs_keeps_it_out_of_histor
         app.release_mount.set()
         await asyncio.wait_for(asyncio.gather(backs, delete), timeout=3)
 
-        assert app._current_page == "library"
+        assert app._current_page == "playlist"
         assert app._current_page_kwargs == {"playlist_id": None}
         history = app._nav_stack + app._forward_stack
         assert all("PL_DEAD" not in str(kwargs) for _, kwargs in history)
