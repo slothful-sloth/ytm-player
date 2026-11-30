@@ -2,8 +2,7 @@
 
 A menu at the top (``LibraryTabs``) switches between the Library's
 sections. Artists, Albums and Playlists are tabs of this page; Liked Songs
-and Recent are pages of their own that show the same menu. Subs is not
-built yet.
+and Recent are pages of their own that show the same menu.
 
 Artists tab, level 1:  Artists | Albums for the highlighted artist
 Artists tab, level 2:  Albums for that artist | Songs of the opened album

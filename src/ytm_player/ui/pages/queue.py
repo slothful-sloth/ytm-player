@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
+from textual.events import Click
 from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Input, Label, Static
@@ -54,11 +55,25 @@ class QueuePage(TrackFilterHost, Widget):
     .queue-now-playing-artist {
         color: $text-muted;
     }
-    .queue-footer {
+    .queue-footer-row {
         height: 1;
         padding: 0 2;
-        color: $text-muted;
         dock: bottom;
+    }
+    .queue-footer {
+        width: 1fr;
+        height: 1;
+        color: $text-muted;
+    }
+    #queue-clear-btn {
+        width: auto;
+        height: 1;
+        padding: 0 1;
+        color: $text-muted;
+    }
+    #queue-clear-btn:hover {
+        background: $error 30%;
+        color: $text;
     }
     .queue-empty {
         width: 1fr;
@@ -87,7 +102,9 @@ class QueuePage(TrackFilterHost, Widget):
         yield Static("", id="queue-source", classes="queue-source", markup=False)
         yield Label("Queue is empty.", id="queue-empty", classes="queue-empty")
         yield TrackTable(show_album=False, id="queue-table", queue_entry_keys=True)
-        yield Static("", id="queue-footer", classes="queue-footer")
+        with Horizontal(classes="queue-footer-row"):
+            yield Static("", id="queue-footer", classes="queue-footer")
+            yield Static("\u2715 Clear queue", id="queue-clear-btn", markup=False)
         yield Input(placeholder="/ Filter tracks...", id="track-filter", classes="track-filter")
 
     def on_mount(self) -> None:
@@ -245,6 +262,37 @@ class QueuePage(TrackFilterHost, Widget):
             footer.update(footer_text)
         except Exception:
             logger.debug("Failed to update queue footer", exc_info=True)
+
+    # ── Clear ─────────────────────────────────────────────────────────
+
+    def on_click(self, event: Click) -> None:
+        if event.widget is not None and event.widget.id == "queue-clear-btn":
+            event.stop()
+            self.confirm_clear()
+
+    def confirm_clear(self) -> None:
+        """Ask, then empty the queue. The playing song keeps playing."""
+        from ytm_player.ui.popups.confirm_popup import ConfirmPopup
+
+        host = cast("YTMHostBase", self.app)
+        count = host.queue.length
+        if not count:
+            host.notify("The queue is already empty.", timeout=2)
+            return
+        noun = "track" if count == 1 else "tracks"
+
+        def _on_confirm(confirmed: bool | None) -> None:
+            if confirmed:
+                self.clear_queue()
+
+        host.push_screen(ConfirmPopup(f"Clear the queue ({count} {noun})?"), _on_confirm)
+
+    def clear_queue(self) -> None:
+        """Empty the queue, as ``ytm queue clear`` does."""
+        host = cast("YTMHostBase", self.app)
+        host.queue.clear()
+        self._refresh_queue()
+        host.notify("Queue cleared", timeout=2)
 
     # ── Track selection ───────────────────────────────────────────────
 

@@ -1,8 +1,8 @@
 """The Library's section menu, shown on every page that is part of the Library.
 
 Artists, Albums and Playlists are tabs of the Library page itself; Liked
-Songs and Recent are pages of their own that show the same menu, so all six
-read as one set of tabs.
+Songs and Recent are pages of their own that show the same menu, so all
+five read as one set of tabs.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ TABS: tuple[tuple[str, str], ...] = (
     ("artists", "Artists"),
     ("albums", "Albums"),
     ("playlists", "Playlists"),
-    ("subs", "Subs"),
     ("liked", "Liked Songs"),
     ("recent", "Recent"),
 )
@@ -59,9 +58,6 @@ class LibraryTabs(Widget):
         color: $primary;
         text-style: bold underline;
     }
-    LibraryTabs .lib-tab.unavailable {
-        text-style: dim;
-    }
     """
 
     def __init__(self, active: str, *, id: str | None = "library-tabs") -> None:
@@ -70,7 +66,7 @@ class LibraryTabs(Widget):
 
     def compose(self) -> ComposeResult:
         for key, label in TABS:
-            classes = "lib-tab unavailable" if key == "subs" else "lib-tab"
+            classes = "lib-tab"
             if key == self._active:
                 classes += " active"
             yield Static(label, id=f"lib-tab-{key}", classes=classes, markup=False)
@@ -90,9 +86,6 @@ class LibraryTabs(Widget):
     def select(self, key: str) -> None:
         """Open the section *key*: in place on the Library page, else by navigating."""
         host = cast("YTMHostBase", self.app)
-        if key == "subs":
-            host.notify("Subscriptions aren't in the Library yet.", timeout=2)
-            return
         if key == self._active:
             return
         if key in LIBRARY_PAGE_TABS:
