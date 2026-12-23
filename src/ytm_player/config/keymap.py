@@ -136,17 +136,17 @@ DEFAULT_BINDINGS: dict[str, list[str]] = {
     "focus_pane_cycle": ["C-w w"],
     "go_back": ["backspace"],
     "go_forward": ["S-backspace"],
-    "quit": ["q", "C-q"],
+    "quit": ["C-q"],
     # Pages
-    "library": ["g l"],
-    "search": ["g s"],
+    "library": ["l"],
+    "search": ["s"],
     "browse": ["g b"],
     "liked_songs": ["g y"],
     "recently_played": ["g r"],
     "lyrics": ["g L"],
     "current_context": ["g space"],
     "jump_to_current": ["g c"],
-    "queue": ["z"],
+    "queue": ["q"],
     "help": ["?", "C-h"],
     # Sidebars
     "toggle_transliteration": ["T"],
@@ -154,7 +154,7 @@ DEFAULT_BINDINGS: dict[str, list[str]] = {
     # Actions
     "delete_item": ["delete", "d d"],
     "track_actions": ["a"],
-    "like_toggle": ["l"],
+    "like_toggle": ["f"],
     "play_next": ["X", "C-x"],
     "add_to_queue": ["Z", "C-z"],
     "add_to_playlist": ["A"],
@@ -171,13 +171,14 @@ DEFAULT_BINDINGS: dict[str, list[str]] = {
     # Count-aware — "15 J" moves the selected track down 15 positions.
     "reorder_down": ["J"],
     "reorder_up": ["K"],
-    # Sorting
-    "sort_title": ["s t"],
-    "sort_artist": ["s a"],
-    "sort_album": ["s A"],
-    "sort_duration": ["s d"],
-    "sort_date": ["s D"],
-    "reverse_sort": ["s r"],
+    # Sorting ("o" for order: "s" alone opens Search, so no sequence can start
+    # with it)
+    "sort_title": ["o t"],
+    "sort_artist": ["o a"],
+    "sort_album": ["o A"],
+    "sort_duration": ["o d"],
+    "sort_date": ["o D"],
+    "reverse_sort": ["o r"],
     # Search — no default binding: terminals commonly intercept Alt+letter
     # (menu accelerators), making any Alt default unreliable. Users can bind
     # their own key via keymap.toml.

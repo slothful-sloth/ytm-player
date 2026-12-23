@@ -29,7 +29,7 @@
 
 ## Features
 
-- **Vim-style keybindings** — j/k movement, multi-key sequences (`g s` for search, `g l` for library), count prefixes (`5j`)
+- **Keyboard-driven** — single keys for the main pages (`l` library, `s` search, `q` queue), plus vim-style j/k movement, multi-key sequences (`g g` for the top of a list) and count prefixes (`5j`)
 - **Synced lyrics** — live-highlighted with LRCLIB fallback for tracks YouTube doesn't have, with title sanitization for better LRCLIB matches
 - **mpv backend** — gapless audio, stream prefetching, broad codec support
 - **Cross-platform native integrations** — MPRIS (Linux), Now Playing (macOS), media keys (Windows)

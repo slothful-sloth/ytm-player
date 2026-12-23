@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import logging
 
-from ytm_player.config.keymap import Action, KeyMap, MatchResult
+from ytm_player.config.keymap import (
+    DEFAULT_BINDINGS,
+    Action,
+    KeyMap,
+    MatchResult,
+    parse_key_sequence,
+)
 
 
 def test_corrupt_keymap_falls_back_to_defaults(tmp_path, caplog):
@@ -33,7 +39,7 @@ def test_invalid_binding_value_is_skipped(tmp_path, caplog):
         km = KeyMap.load(path)
 
     # No crash; the default library binding remains intact (line skipped).
-    assert ("g", "l") in km.get_keys_for_action(Action.LIBRARY)
+    assert ("l",) in km.get_keys_for_action(Action.LIBRARY)
     assert any("library" in r.getMessage() for r in caplog.records)
 
 
@@ -45,7 +51,7 @@ def test_list_with_non_str_element_is_skipped(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         km = KeyMap.load(path)
 
-    assert ("g", "l") in km.get_keys_for_action(Action.LIBRARY)
+    assert ("l",) in km.get_keys_for_action(Action.LIBRARY)
     assert any("library" in r.getMessage() for r in caplog.records)
 
 
@@ -69,7 +75,7 @@ def test_valid_override_replaces_default(tmp_path):
     km = KeyMap.load(path)
 
     assert km.match(("g", "x")) == (MatchResult.EXACT, Action.LIBRARY)
-    assert km.match(("g", "l")) == (MatchResult.NO_MATCH, None)
+    assert km.match(("l",)) == (MatchResult.NO_MATCH, None)
 
 
 def test_missing_file_uses_defaults(tmp_path):
@@ -101,3 +107,27 @@ def test_removed_actions_are_gone():
     assert km.match(("C-space",)) == (MatchResult.NO_MATCH, None)
     # Escape is bound again — to clearing marks, not to the retired CLOSE_POPUP.
     assert km.match(("escape",)) == (MatchResult.EXACT, Action.MARK_CLEAR)
+
+
+def test_main_pages_have_single_key_defaults():
+    km = KeyMap()
+    km._load_defaults()
+    expected = {
+        "l": Action.LIBRARY,
+        "s": Action.SEARCH,
+        "q": Action.QUEUE,
+        "f": Action.LIKE_TOGGLE,
+        "C-q": Action.QUIT,
+    }
+    for key, action in expected.items():
+        assert km.match((key,)) == (MatchResult.EXACT, action)
+        assert km.get_keys_for_action(action) == [(key,)]
+
+
+def test_every_default_binding_can_be_reached():
+    """A key bound on its own acts at once, so no longer sequence may start
+    with it, and no two actions may share a sequence."""
+    seqs = [parse_key_sequence(k) for keys in DEFAULT_BINDINGS.values() for k in keys]
+    assert len(seqs) == len(set(seqs))
+    shadowed = [s for s in seqs if any(s[:n] in seqs for n in range(1, len(s)))]
+    assert shadowed == []

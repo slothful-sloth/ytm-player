@@ -7,7 +7,7 @@
 | `space` | Play/Pause |
 | `n` | Next track |
 | `p` | Previous track |
-| `l` | Toggle like on currently playing track |
+| `f` | Toggle like on currently playing track |
 | `.` | Play a random track from the queue |
 | `+` / `-` | Volume up/down |
 | `_` | Toggle mute |
@@ -17,12 +17,12 @@
 | `Ctrl+f` / `Ctrl+b` | Scroll down / up one line, or 10 lines in the lyrics sidebar (also `page_down` / `page_up`) |
 | `g g` / `G` | Go to the top / bottom of the list (also `home` / `end`) |
 | `enter` | Select / play |
-| `g l` | Go to Library |
-| `g s` | Go to Search |
+| `l` | Go to Library |
+| `s` | Go to Search |
 | `g b` | Go to Browse |
 | `g y` | Go to Liked Songs |
 | `g r` | Go to Recently Played |
-| `z` | Go to Queue |
+| `q` | Go to Queue |
 | `g space` | Go to the album of the playing track |
 | `g c` | Move the cursor to the playing track in the current list |
 | `g L` | Toggle lyrics sidebar |
@@ -46,12 +46,12 @@
 | `Ctrl+r` | Cycle repeat mode (off → all → one) |
 | `Ctrl+s` | Toggle shuffle |
 | `T` | Toggle lyrics transliteration (ASCII) |
-| `s t` / `s a` / `s A` / `s d` | Sort by Title / Artist / Album / Duration |
-| `s r` | Reverse current sort |
+| `o t` / `o a` / `o A` / `o d` | Sort by Title / Artist / Album / Duration (or click a column header) |
+| `o r` | Reverse current sort |
 | `backspace` | Go back |
 | `Shift+backspace` | Go forward (after a back) |
 | `c` | Pick chart region (Browse → Charts only) |
-| `q` / `Ctrl+q` | Quit |
+| `Ctrl+q` | Quit |
 
 ## Mouse
 
@@ -77,7 +77,7 @@ Whether Ctrl+click and Shift+click reach the app with their modifier depends on 
 
 ## Custom keybindings
 
-To rebind keys, edit `~/.config/ytm-player/keymap.toml`. The file maps action names to lists of keys. Example — change like-toggle from `l` to `Ctrl+l`:
+To rebind keys, edit `~/.config/ytm-player/keymap.toml`. The file maps action names to lists of keys. Example — change like-toggle from `f` to `Ctrl+l`:
 
 ```toml
 [keys]
@@ -86,6 +86,6 @@ like_toggle = ["C-l"]
 
 Modifiers are written `C-` (Ctrl), `S-` (Shift) and `M-` (Alt).
 
-Multi-key sequences use space separation (e.g. `["g s"]` for "press g then s").
+Multi-key sequences use space separation (e.g. `["g b"]` for "press g then b"). A key bound on its own acts at once, so no sequence can start with it: `s` opens Search, and `s t` would never be reached.
 
 The in-app help (`?`) lists most actions with readable labels (`Like Toggle` for `like_toggle`); `keymap.toml` needs the snake_case name. `quit`, `toggle_album_art` and `toggle_transliteration` are not listed there.

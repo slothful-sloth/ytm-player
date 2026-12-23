@@ -57,7 +57,7 @@ class _PlaceholderPage(Widget):
         yield Static(
             f"\n\n  [{self._page_name.upper()}]\n\n"
             f"  This page is not yet implemented.\n"
-            f"  Navigate with: g l (library), g s (search), z (queue), ? (help)\n",
+            f"  Navigate with: l (library), s (search), q (queue), ? (help)\n",
             id="placeholder-text",
         )
 

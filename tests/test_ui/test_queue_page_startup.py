@@ -1,7 +1,7 @@
 """The Queue page must mount while the app has no player yet.
 
 After a failed start the app stays up for two seconds before exiting and
-the key handler is live; ``z`` opens this page with ``app.player`` None.
+the key handler is live; ``q`` opens this page with ``app.player`` None.
 """
 
 from __future__ import annotations

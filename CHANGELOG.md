@@ -20,13 +20,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 **Changes**
 
+- **Simpler shortcuts for the main pages**: `l` opens the Library, `s` Search and `q` the Queue, and only `Ctrl+q` quits. They replace `g l`, `g s`, `z` and `q` for quit. To make room, liking the playing track moves from `l` to `f`, and the sort keys start with `o` instead of `s` (`o t` for Title, `o r` to reverse). In a custom `keymap.toml`, a sequence that starts with `l`, `s`, `q` or `f` is no longer reached unless you also rebind the action on that key.
+
 - **Clear the queue from the Queue page**: a "✕ Clear queue" button at the right end of the Queue page's footer empties the queue after asking. The song that is playing keeps playing.
 
 - **The playlist sidebar and Discovery Mix are gone**: the sidebar, its "☰ Playlists" header button and `Ctrl+e` key, the `[ui] sidebar_width` and `sidebar_overflow` settings, and Discovery Mix with its `D` key are removed. Playlists live in the Library's Playlists tab. `Ctrl+w h` / `l` / `w` still move between the main content and the lyrics sidebar. Old settings and sessions that mention the sidebar still load.
 
 - **Browse and Import are no longer in the footer**: Browse is still on `g b`, and a Spotify playlist can still be imported with `ytm import <url>`.
 
-- **The Library button, `g l` and the `library` startup page open the new Library page.**
+- **The Library button, the Library key and the `library` startup page open the new Library page.**
 
 - **Album and artist rows use the full panel width**: in the Search page's Albums and Artists panels, the year (or subscriber count) now has its own right-aligned column, and the title takes the rest of the row. Titles are no longer cut at 60 characters. They end in "…" only when the panel is too narrow, so a wider window shows more. "Single" and "EP" follow the title.
 
