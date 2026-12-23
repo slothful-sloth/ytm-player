@@ -57,7 +57,7 @@ class _PlaceholderPage(Widget):
         yield Static(
             f"\n\n  [{self._page_name.upper()}]\n\n"
             f"  This page is not yet implemented.\n"
-            f"  Navigate with: g l (library), g s (search), z (queue), ? (help)\n",
+            f"  Navigate with: l (library), s (search), q (queue), ? (help)\n",
             id="placeholder-text",
         )
 
@@ -173,7 +173,7 @@ class NavigationMixin(YTMHostBase):
         # Skip for back / forward / same-page-back — those already managed
         # the stacks above (or popped, in the same-page case).
         # A visit to the page already open counts as a step when it asks for
-        # something else (the Library opening an album, say), so Back
+        # something else (the Library on another tab, say), so Back
         # returns to what was on screen.
         moving_within_page = (
             page_name == self._current_page and bool(kwargs) and kwargs != self._current_page_kwargs

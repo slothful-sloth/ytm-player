@@ -4,8 +4,9 @@ Fetching a whole library takes one request per page of results, which is
 slow for a large collection. The Library page shows the cached copy at once
 and refreshes it in the background, at most once per app session.
 
-Artist discographies are cached in memory only, for the most recently
-opened artists, so going Back or reselecting an artist needs no request.
+Artists' releases and top songs are cached in memory only, for the most
+recently opened artists, so going Back or reselecting an artist needs no
+request.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import json
 import logging
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +24,24 @@ logger = logging.getLogger(__name__)
 
 KINDS = ("artists", "albums", "playlists")
 _SCHEMA_VERSION = 1
-_MAX_DISCOGRAPHIES = 50
+_MAX_ARTISTS = 50
 
 Fetch = Callable[[], Awaitable[list[dict[str, Any]] | None]]
+
+
+@dataclass
+class ArtistDetail:
+    """What the Library shows for one artist.
+
+    *songs* starts as the short preview that comes with the artist.
+    *songs_id* is the playlist holding the full list, and becomes None once
+    *songs* is that list (or when there is none to fetch).
+    """
+
+    name: str
+    releases: list[dict[str, Any]] = field(default_factory=list)
+    songs: list[dict[str, Any]] = field(default_factory=list)
+    songs_id: str | None = None
 
 
 def artist_id(raw: Any) -> str:
@@ -98,7 +115,7 @@ def slim(kind: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class LibraryCache:
-    """Saved artists and albums, backed by a JSON file, plus discographies."""
+    """Saved artists and albums, backed by a JSON file, plus opened artists."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -106,7 +123,7 @@ class LibraryCache:
         self._loaded_file = False
         self._fresh: set[str] = set()
         self._inflight: dict[str, asyncio.Task[list[dict[str, Any]] | None]] = {}
-        self._discographies: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
+        self._artists: OrderedDict[str, ArtistDetail] = OrderedDict()
 
     # -- saved artists and albums -------------------------------------
 
@@ -191,18 +208,18 @@ class LibraryCache:
             # The lists stay in memory for this session; only the disk copy is lost.
             logger.exception("Failed to save the library cache to %s", self._path)
 
-    # -- discographies -------------------------------------------------
+    # -- opened artists ------------------------------------------------
 
-    def discography(self, browse_id: str) -> list[dict[str, Any]] | None:
-        releases = self._discographies.get(artist_id(browse_id))
-        if releases is None:
-            return None
-        self._discographies.move_to_end(artist_id(browse_id))
-        return list(releases)
+    def artist(self, browse_id: str) -> ArtistDetail | None:
+        """The cached detail itself, not a copy: the page completes its songs."""
+        detail = self._artists.get(artist_id(browse_id))
+        if detail is not None:
+            self._artists.move_to_end(artist_id(browse_id))
+        return detail
 
-    def store_discography(self, browse_id: str, releases: list[dict[str, Any]]) -> None:
+    def store_artist(self, browse_id: str, detail: ArtistDetail) -> None:
         key = artist_id(browse_id)
-        self._discographies[key] = list(releases)
-        self._discographies.move_to_end(key)
-        while len(self._discographies) > _MAX_DISCOGRAPHIES:
-            self._discographies.popitem(last=False)
+        self._artists[key] = detail
+        self._artists.move_to_end(key)
+        while len(self._artists) > _MAX_ARTISTS:
+            self._artists.popitem(last=False)

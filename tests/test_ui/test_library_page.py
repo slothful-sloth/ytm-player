@@ -1,4 +1,4 @@
-"""The Library page: Artists and Albums tabs over two panels."""
+"""The Library page: the Artists, Albums and Playlists tabs."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from textual.app import App, ComposeResult
+from textual.widgets import Label
 
 from ytm_player.services.library_cache import LibraryCache
 from ytm_player.ui.pages.library import (
@@ -14,6 +15,7 @@ from ytm_player.ui.pages.library import (
     ARTISTS,
     PLAYLISTS,
     RELEASES,
+    SONGS,
     LibraryPage,
 )
 from ytm_player.ui.pages.playlist import PlaylistView
@@ -30,6 +32,8 @@ class _FakeYTMusic:
         self.release_artists.set()
         self.album_calls: list[str] = []
         self.playlist_calls: list[str] = []
+        # Artists whose get_artist waits until the event is set.
+        self.held_artists: dict[str, asyncio.Event] = {}
         self.artists = [{"browseId": f"MPLAUC{i}", "artist": n} for i, n in enumerate(ARTIST_NAMES)]
         self.albums = [
             {
@@ -51,8 +55,20 @@ class _FakeYTMusic:
 
     async def get_artist(self, browse_id: str) -> dict[str, Any]:
         self.artist_calls.append(browse_id)
+        if browse_id in self.held_artists:
+            await self.held_artists[browse_id].wait()
         return {
             "name": f"Name of {browse_id}",
+            "songs": {
+                "browseId": f"VLtop_{browse_id}",
+                "results": [
+                    {
+                        "videoId": f"{browse_id}_top0",
+                        "title": "Hit 0",
+                        "artists": [{"name": "Someone", "id": "UCx"}],
+                    }
+                ],
+            },
             "albums": {
                 "results": [
                     {"browseId": f"MPREb_{browse_id}_b", "title": "Beta", "year": "2001"},
@@ -124,6 +140,21 @@ class _Host(App):
         self.queue = SimpleNamespace(current_track=None)
         self.created = 0
         self.menus: list[dict[str, Any]] = []
+        self.queued: list[tuple[str | None, int, int]] = []
+        self.played: list[str] = []
+
+    async def _replace_queue_and_play(
+        self,
+        tracks: list[dict[str, Any]],
+        *,
+        entity_id: str | None = None,
+        start_index: int = 0,
+        autoplay: bool = True,
+    ) -> None:
+        self.queued.append((entity_id, len(tracks), start_index))
+
+    async def play_track(self, track: dict[str, Any]) -> None:
+        self.played.append(track["title"])
 
     def _prompt_create_playlist(self) -> None:
         self.created += 1
@@ -214,41 +245,299 @@ async def test_cursor_rest_loads_after_half_a_second(tmp_path):
         assert app.ytmusic.artist_calls == [highlighted["browseId"]]
 
 
-async def test_opening_an_album_is_a_navigation_step_back_restores(tmp_path):
+def _songs(app: App) -> TrackTable:
+    return app.query_one("#lib-songs", TrackTable)
+
+
+def _songs_title(app: App) -> str:
+    return str(app.query_one("#lib-songs-title", Label).content)
+
+
+async def _open_first_artist(app: _Host, pilot) -> str:
+    """Enter on the first artist; returns its id. Focus is then on Albums."""
+    await settle(pilot)
+    artist = app.query_one(f"#{ARTISTS}", EntityPanel).highlighted_item()
+    assert artist is not None
+    await pilot.press("enter")
+    await settle(pilot)
+    return artist["browseId"]
+
+
+async def test_artists_tab_puts_albums_above_songs_at_60_40(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        artists, releases, songs = (
+            app.query_one(f"#{panel}").region for panel in (ARTISTS, RELEASES, SONGS)
+        )
+        assert artists.width == releases.width == songs.width
+        assert releases.x == songs.x == artists.right
+        assert artists.y == releases.y
+        assert songs.y == releases.bottom
+        assert songs.bottom == artists.bottom
+        assert abs(releases.height - 0.6 * artists.height) <= 1
+
+        # The Albums tab has no releases panel, so Songs takes the column.
+        await pilot.click("#lib-tab-albums")
+        await settle(pilot)
+        assert app.query_one(f"#{SONGS}").region.height == artists.height
+
+
+async def test_an_artist_shows_the_top_songs_preview_then_the_full_list(tmp_path):
+    app = _Host(tmp_path)
+    full_list = asyncio.Event()
+    get_playlist = app.ytmusic.get_playlist
+
+    async def held_playlist(playlist_id: str, **kwargs: Any) -> dict[str, Any]:
+        await full_list.wait()
+        return await get_playlist(playlist_id, **kwargs)
+
+    app.ytmusic.get_playlist = held_playlist  # type: ignore[method-assign]
+    async with app.run_test(size=(120, 30)) as pilot:
+        artist = await _open_first_artist(app, pilot)
+        assert [t["title"] for t in _songs(app).tracks] == ["Hit 0"]
+        assert _songs_title(app) == f"Songs · Top songs: Name of {artist}"
+
+        full_list.set()
+        await settle(pilot)
+        assert app.ytmusic.playlist_calls == [f"VLtop_{artist}"]
+        assert [t["title"] for t in _songs(app).tracks] == ["Song 0", "Song 1"]
+
+
+async def test_opening_an_album_fills_songs_in_place(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        artist = await _open_first_artist(app, pilot)
+        await pilot.press("enter")
+        await settle(pilot)
+
+        assert app.navigations == []
+        assert app.ytmusic.album_calls == [f"MPREb_{artist}_a"]
+        assert _songs(app).row_count == 3
+        assert _songs(app).has_focus
+        assert _songs_title(app) == f"Songs · Album MPREb_{artist}_a"
+        assert all(app.query_one(f"#{panel}").display for panel in (ARTISTS, RELEASES, SONGS))
+
+
+async def test_clicking_an_album_opens_it(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        artist = await _open_first_artist(app, pilot)
+        await pilot.click(f"#{RELEASES}-table", offset=(3, 1))
+        await settle(pilot)
+        assert app.ytmusic.album_calls == [f"MPREb_{artist}_b"]
+        assert app.navigations == []
+
+
+async def test_choosing_the_artist_again_returns_to_the_top_songs(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        artist = await _open_first_artist(app, pilot)
+        await pilot.press("down", "enter")
+        await settle(pilot)
+        assert _songs(app).row_count == 3
+
+        app.query_one(f"#{ARTISTS}", EntityPanel).table.focus()
+        await pilot.press("enter")
+        await settle(pilot)
+        assert _songs_title(app) == f"Songs · Top songs: Name of {artist}"
+        assert _songs(app).row_count == 2
+        # All from the cache, and the Albums list was left alone.
+        assert app.ytmusic.artist_calls == [artist]
+        assert app.ytmusic.playlist_calls == [f"VLtop_{artist}"]
+        assert app.query_one(f"#{RELEASES}", EntityPanel).cursor_row == 1
+
+
+async def test_resting_on_an_album_loads_it_and_keeps_the_keyboard(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        artist = await _open_first_artist(app, pilot)
+        await pilot.press("down", "down")
+        await pilot.pause(0.8)
+        await settle(pilot)
+
+        # Only the row the cursor rested on, not the one it passed.
+        assert app.ytmusic.album_calls == [f"MPREb_{artist}_s"]
+        assert _songs(app).row_count == 3
+        assert app.query_one(f"#{RELEASES}", EntityPanel).table.has_focus
+
+
+async def test_the_first_album_loads_only_once_the_cursor_has_moved(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        artist = await _open_first_artist(app, pilot)
+        await pilot.pause(0.8)
+        assert app.ytmusic.album_calls == []
+        assert "Top songs" in _songs_title(app)
+
+        await pilot.press("down", "up")
+        await pilot.pause(0.8)
+        assert app.ytmusic.album_calls == [f"MPREb_{artist}_a"]
+
+
+async def test_sorting_albums_leaves_songs_alone(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        artist = await _open_first_artist(app, pilot)
+        releases = app.query_one(f"#{RELEASES}", EntityPanel)
+
+        # No album open: the new first row must not replace the top songs.
+        await pilot.click(f"#{RELEASES}-sort-date")
+        await pilot.pause(0.8)
+        assert _titles(releases) == ["Beta", "Alpha", "Single"]
+        assert app.ytmusic.album_calls == []
+
+        # An album open: the cursor stays on it.
+        await pilot.press("down")
+        await pilot.pause(0.8)
+        assert app.ytmusic.album_calls == [f"MPREb_{artist}_a"]
+        await pilot.click(f"#{RELEASES}-sort-alpha")
+        await pilot.pause(0.8)
+        highlighted = releases.highlighted_item()
+        assert highlighted is not None and highlighted["title"] == "Alpha"
+        assert app.ytmusic.album_calls == [f"MPREb_{artist}_a"]
+
+
+async def test_another_artist_replaces_the_open_album(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        await _open_first_artist(app, pilot)
+        await pilot.press("enter")
+        await settle(pilot)
+
+        artists = app.query_one(f"#{ARTISTS}", EntityPanel)
+        artists.table.focus()
+        await pilot.press("down", "enter")
+        await settle(pilot)
+        second = artists.highlighted_item()
+        assert second is not None
+        assert _songs_title(app) == f"Songs · Top songs: Name of {second['browseId']}"
+
+
+async def test_going_back_to_an_artist_beats_a_slower_one(tmp_path):
+    """A, then B, then A again before B arrives: A's albums and songs stay."""
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        first = await _open_first_artist(app, pilot)
+        artists = app.query_one(f"#{ARTISTS}", EntityPanel)
+        second = artists.shown_items[1]["browseId"]
+        app.ytmusic.held_artists[second] = asyncio.Event()
+
+        artists.table.focus()
+        await pilot.press("down", "enter")
+        await settle(pilot)
+        assert app.query_one(f"#{RELEASES}", EntityPanel).shown_items == []
+
+        artists.table.focus()
+        await pilot.press("up", "enter")
+        await settle(pilot)
+        app.ytmusic.held_artists[second].set()
+        await settle(pilot)
+
+        assert app.ytmusic.artist_calls == [first, second]
+        shown = app.query_one(f"#{RELEASES}", EntityPanel).shown_items
+        assert shown[0]["browseId"] == f"MPREb_{first}_a"
+        assert _songs_title(app) == f"Songs · Top songs: Name of {first}"
+
+
+async def test_a_failed_artist_can_be_tried_again(tmp_path):
+    app = _Host(tmp_path)
+    get_artist = app.ytmusic.get_artist
+
+    async def failing(browse_id: str) -> dict[str, Any]:
+        return {}
+
+    app.ytmusic.get_artist = failing  # type: ignore[method-assign]
+    async with app.run_test(size=(120, 30)) as pilot:
+        await _open_first_artist(app, pilot)
+        releases = app.query_one(f"#{RELEASES}", EntityPanel)
+        assert releases.shown_items == []
+
+        app.ytmusic.get_artist = get_artist  # type: ignore[method-assign]
+        app.query_one(f"#{ARTISTS}", EntityPanel).table.focus()
+        await pilot.press("enter")
+        await settle(pilot)
+        assert _titles(releases) == ["Alpha", "Beta", "Single"]
+
+
+async def test_artists_and_albums_tabs_keep_their_own_songs(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        artist = await _open_first_artist(app, pilot)
+        await pilot.press("enter")
+        await settle(pilot)
+
+        await pilot.click("#lib-tab-albums")
+        await settle(pilot)
+        assert _songs(app).row_count == 0
+        await pilot.press("enter")
+        await settle(pilot)
+        assert "saved" in _songs_title(app)
+
+        await pilot.click("#lib-tab-artists")
+        await settle(pilot)
+        assert _songs_title(app) == f"Songs · Album MPREb_{artist}_a"
+        assert _songs(app).row_count == 3
+
+
+async def test_a_load_cut_short_by_a_tab_switch_resumes(tmp_path):
     app = _Host(tmp_path)
     async with app.run_test(size=(120, 30)) as pilot:
         await settle(pilot)
-        await pilot.press("enter")  # artist -> releases panel (focused)
+        first = app.query_one(f"#{ARTISTS}", EntityPanel).shown_items[0]["browseId"]
+        app.ytmusic.held_artists[first] = asyncio.Event()
+        await pilot.press("enter")
         await settle(pilot)
-        await pilot.press("enter")  # open the highlighted release
+        await pilot.click("#lib-tab-albums")
         await settle(pilot)
-        level_one = app.query_one(LibraryPage).get_nav_state()
 
-    assert len(app.navigations) == 1
-    page_name, kwargs = app.navigations[0]
-    assert page_name == "library"
-    assert kwargs["level"] == 2
-    assert kwargs["album"]["title"] == "Alpha"
-
-    # Level 2 builds from those kwargs: the album's songs load, and the
-    # discography comes from the state, not a new request.
-    level_two = _Host(tmp_path, page_kwargs=kwargs)
-    async with level_two.run_test(size=(120, 30)) as pilot:
+        app.ytmusic.held_artists[first].set()
+        await pilot.click("#lib-tab-artists")
         await settle(pilot)
-        assert level_two.ytmusic.artist_calls == []
-        assert level_two.ytmusic.album_calls == [kwargs["album"]["browseId"]]
-        songs = level_two.query_one("#lib-songs", TrackTable)
-        assert songs.row_count == 3
-        assert songs.has_focus
-        assert level_two.query_one(f"#{ARTISTS}").display is False
+        releases = app.query_one(f"#{RELEASES}", EntityPanel)
+        assert _titles(releases) == ["Alpha", "Beta", "Single"]
 
-    # Back rebuilds level 1 from its saved state, again without requests.
-    back = _Host(tmp_path, page_kwargs=level_one)
-    async with back.run_test(size=(120, 30)) as pilot:
+
+async def test_navigation_state_restores_all_three_panels(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        artist = await _open_first_artist(app, pilot)
+        await pilot.press("down", "enter")
         await settle(pilot)
-        assert back.ytmusic.artist_calls == []
-        assert _titles(back.query_one(f"#{RELEASES}", EntityPanel)) == ["Alpha", "Beta", "Single"]
-        assert back.query_one(f"#{RELEASES}", EntityPanel).table.has_focus
+        await pilot.press("down", "down")
+        await settle(pilot)
+        state = app.query_one(LibraryPage).get_nav_state()
+
+    again = _Host(tmp_path, page_kwargs=state)
+    async with again.run_test(size=(120, 30)) as pilot:
+        await settle(pilot)
+        await pilot.pause(0.8)
+        assert again.ytmusic.artist_calls == []
+        assert again.ytmusic.album_calls == []
+        artists = again.query_one(f"#{ARTISTS}", EntityPanel).highlighted_item()
+        assert artists is not None and artists["browseId"] == artist
+        release = again.query_one(f"#{RELEASES}", EntityPanel).highlighted_item()
+        assert release is not None and release["title"] == "Beta"
+        assert _songs_title(again) == f"Songs · Album MPREb_{artist}_b"
+        assert _songs(again).cursor_row == 2
+        assert _songs(again).has_focus
+
+
+async def test_playing_a_song_queues_the_list_on_screen(tmp_path):
+    app = _Host(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        artist = await _open_first_artist(app, pilot)
+        _songs(app).focus()
+        await pilot.press("down", "enter")  # a top song
+        await settle(pilot)
+        app.query_one(f"#{RELEASES}", EntityPanel).table.focus()
+        await pilot.press("enter")
+        await settle(pilot)
+        await pilot.press("enter")  # the album's first song
+        await settle(pilot)
+
+    assert app.queued == [(artist, 2, 1), (f"MPREb_{artist}_a", 3, 0)]
+    assert app.played == ["Song 1", "Track 0"]
 
 
 async def test_albums_tab_lists_saved_albums_and_loads_songs(tmp_path):
@@ -452,6 +741,6 @@ async def test_library_menu_on_another_page_returns_to_the_library_tab(tmp_path)
         await settle(pilot)
 
     assert app.navigations == [
-        ("library", {"tab": "playlists", "seeds": {ARTISTS: 7}, "level": 1}),
+        ("library", {"tab": "playlists", "seeds": {ARTISTS: 7}}),
         ("recently_played", {}),
     ]

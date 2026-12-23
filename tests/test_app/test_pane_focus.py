@@ -50,11 +50,11 @@ class TestPaneFocusBindings:
         assert result == MatchResult.PENDING
         assert action is None
 
-    def test_bare_l_still_likes(self):
-        """The Ctrl+w prefix must not shadow the standalone like toggle."""
+    def test_bare_l_still_opens_the_library(self):
+        """The Ctrl+w prefix must not shadow the standalone Library key."""
         result, action = self._km().match(("l",))
         assert result == MatchResult.EXACT
-        assert action == Action.LIKE_TOGGLE
+        assert action == Action.LIBRARY
 
 
 # ── Layer 2: SidebarMixin pane-focus state machine ──────────────────

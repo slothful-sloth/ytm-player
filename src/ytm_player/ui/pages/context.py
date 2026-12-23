@@ -88,7 +88,7 @@ def artist_releases(data: dict[str, Any]) -> list[dict[str, Any]]:
 
 async def load_full_artist_songs(
     ytmusic: Any, browse_id: str, table: TrackTable, first_batch: int = FIRST_BATCH
-) -> None:
+) -> bool:
     """Fetch an artist's full songs playlist and swap it into *table*.
 
     get_artist truncates the artist's songs to ~5 (#55); the full list
@@ -99,45 +99,49 @@ async def load_full_artist_songs(
 
     Silent on failure — if the fetch errors or the playlist is empty,
     leave the existing (truncated) list in place and log a debug message.
-    Shared by the artist context page and the search page.
+    Shared by the artist context page, the search page and the Library.
+
+    Returns True when *table* now holds the complete list.
     """
     try:
         data = await ytmusic.get_playlist(browse_id, limit=first_batch)
     except Exception:
         logger.debug("Failed to fetch full artist songs for %s", browse_id, exc_info=True)
-        return
+        return False
     raw_tracks = data.get("tracks", []) if isinstance(data, dict) else []
     if not raw_tracks:
-        return
+        return False
     full_tracks = normalize_tracks(raw_tracks)
     if not full_tracks:
-        return
+        return False
     try:
         table.load_tracks(full_tracks)
     except Exception:
         logger.debug("Failed to swap artist songs table contents", exc_info=True)
-        return
+        return False
 
     # Chain remaining tracks if the playlist exceeds the first batch.
     # If trackCount isn't exposed, fall back to attempting the call and
     # treating empty/error as "nothing more to fetch".
     total_count = data.get("trackCount") if isinstance(data, dict) else None
     if total_count is not None and total_count <= len(raw_tracks):
-        return
+        return True
     try:
         remaining = await ytmusic.get_playlist_remaining(browse_id, len(raw_tracks))
     except Exception:
         logger.debug("Failed to fetch remaining artist songs for %s", browse_id, exc_info=True)
-        return
+        return False
     if not remaining:
-        return
+        return True
     remaining_tracks = normalize_tracks(remaining)
     if not remaining_tracks:
-        return
+        return True
     try:
         table.append_tracks(remaining_tracks)
     except Exception:
         logger.debug("Failed to append remaining artist songs", exc_info=True)
+        return False
+    return True
 
 
 class _ArtistAlbumList(DataTable):
