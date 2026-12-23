@@ -97,7 +97,6 @@ class LibraryTabs(Widget):
             # on the chosen tab.
             state: dict[str, Any] = dict(host._page_state_cache.get("library", {}))
             state["tab"] = key
-            state["level"] = 1 if key != "artists" else state.get("level", 1)
             # call_later: the swap removes this page, which must not wait
             # inside its own handler for that to finish.
             host.call_later(host.navigate_to, "library", **state)

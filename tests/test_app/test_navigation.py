@@ -98,10 +98,10 @@ class TestNavigateTo:
         assert nav._nav_stack == []
 
     async def test_same_page_with_new_kwargs_is_a_back_step(self):
-        """The Library opening an album re-opens "library" with new kwargs."""
+        """Opening the Library on another tab re-opens "library" with new kwargs."""
         nav = _fresh_nav_host()
         await nav.navigate_to("library", tab="artists")
-        await nav.navigate_to("library", tab="artists", level=2)
+        await nav.navigate_to("library", tab="playlists")
         assert nav._nav_stack == [("library", {"tab": "artists"})]
 
         await nav.navigate_to("back")

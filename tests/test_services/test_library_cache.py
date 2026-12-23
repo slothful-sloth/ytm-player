@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from ytm_player.services.library_cache import LibraryCache, artist_id
+from ytm_player.services.library_cache import ArtistDetail, LibraryCache, artist_id
 
 ARTISTS = [
     {"browseId": "MPLAUCone", "artist": "One", "subscribers": "12", "thumbnails": [{"url": "x"}]},
@@ -130,12 +130,13 @@ async def test_albums_keep_the_fields_the_page_shows(tmp_path):
     ]
 
 
-def test_discographies_are_kept_for_the_latest_artists(tmp_path):
+def test_artist_details_are_kept_for_the_latest_artists(tmp_path):
     cache = LibraryCache(tmp_path / "library_cache.json")
     for n in range(60):
-        cache.store_discography(f"UC{n}", [{"title": str(n)}])
-    assert cache.discography("UC0") is None
-    assert cache.discography("MPLAUC59") == [{"title": "59"}]
+        cache.store_artist(f"UC{n}", ArtistDetail(name=str(n)))
+    assert cache.artist("UC0") is None
+    detail = cache.artist("MPLAUC59")
+    assert detail is not None and detail.name == "59"
 
 
 def test_artist_id_strips_the_library_prefix():
